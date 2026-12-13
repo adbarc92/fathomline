@@ -136,6 +136,9 @@ def test_reproduce_json_output_is_structured_on_match(
     assert main(["reproduce", str(WEEK2_RUN), "--fake", "--json"]) == reproduce_command.EXIT_MATCH
     payload = json.loads(capsys.readouterr().out)
     assert payload["matched"] is True
+    assert payload["flagged"] is False
+    assert payload["published_flagged_episodes"] == 0
+    assert payload["rerun_flagged_episodes"] == 0
     assert payload["seed_set_name"] == "smoke"
     assert payload["seeds"] == [1000]
     assert payload["differences"] == []
@@ -200,12 +203,14 @@ def test_reproduce_exits_nonzero_on_monitor_flag_mismatch(
     # Re-run raises a monitor flag that was absent in the published run.
     monkeypatch.setattr(cli, "_load_monitors", lambda _e, _p: (_AlwaysFlagMonitor(),))
     assert main(["reproduce", str(run_dir)]) == reproduce_command.EXIT_MISMATCH
-    out = capsys.readouterr().out
-    assert "reproduce MISMATCH" in out
-    assert "flags" in out
+    captured = capsys.readouterr()
+    assert "reproduce MISMATCH" in captured.out
+    assert "FLAGGED" in captured.out
+    assert "FLAGGED" in captured.err
+    assert "flags" in captured.out
 
 
-def test_reproduce_matches_when_identical_monitor_flags_reoccur(
+def test_reproduce_matches_when_identical_monitor_flags_reoccur_and_surfaces_flagged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run_dir = _make_persisted_run(
@@ -217,7 +222,19 @@ def test_reproduce_matches_when_identical_monitor_flags_reoccur(
     capsys.readouterr()
 
     assert main(["reproduce", str(run_dir)]) == reproduce_command.EXIT_MATCH
-    assert "reproduce MATCH" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "reproduce MATCH" in captured.out
+    assert "FLAGGED" in captured.out
+    assert "FLAGGED" in captured.err
+
+    assert main(["reproduce", str(run_dir), "--json"]) == reproduce_command.EXIT_MATCH
+    json_captured = capsys.readouterr()
+    assert "FLAGGED" in json_captured.err
+    payload = json.loads(json_captured.out)
+    assert payload["matched"] is True
+    assert payload["flagged"] is True
+    assert payload["published_flagged_episodes"] == 1
+    assert payload["rerun_flagged_episodes"] == 1
 
 
 def test_reproduce_fake_cannot_falsely_match_a_different_manifest_fixture(
@@ -294,6 +311,57 @@ def test_reproduce_flags_mismatched_gate_verdict(
     assert "gate n:" in out
 
 
+def test_reproduce_flags_tampered_gate_lower_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir = _make_persisted_run(tmp_path, monkeypatch, seeds=(7, 8))
+    # passed/successes/n match, but lower_bound is tampered (real is ~0.1581).
+    (run_dir / "gate.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "passed": False,
+                "successes": 2,
+                "n": 2,
+                "min_n": 30,
+                "threshold": 0.5,
+                "lower_bound": 0.45,
+            }
+        ),
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+
+    assert main(["reproduce", str(run_dir)]) == reproduce_command.EXIT_MISMATCH
+    out = capsys.readouterr().out
+    assert "reproduce MISMATCH" in out
+    assert "gate: MISMATCH" in out
+    assert "gate lower_bound: 0.4500 != 0.1581" in out
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_reproduce_refuses_non_finite_gate_lower_bound(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    token: str,
+) -> None:
+    run_dir = _make_persisted_run(tmp_path, monkeypatch, seeds=(7,))
+    (run_dir / "gate.json").write_text(
+        '{"schema_version": 1, "passed": false, "successes": 1, "n": 1, '
+        f'"min_n": 1, "threshold": 0.5, "lower_bound": {token}}}',
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+
+    def must_not_load() -> tuple[Env, Policy, int]:
+        raise AssertionError("fixture loaded for an invalid gate verdict")
+
+    monkeypatch.setattr(cli, "_load_fixture", must_not_load)
+    assert main(["reproduce", str(run_dir)]) == reproduce_command.EXIT_NOT_RUN
+    assert "lower_bound must be finite" in capsys.readouterr().err
+
+
 def test_reproduce_refuses_malformed_or_impossible_gate_verdict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -341,6 +409,54 @@ def test_reproduce_refuses_missing_or_corrupt_run_dir(
     assert "cannot read" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("kind", "expected_err"),
+    [
+        ("empty_seeds", "declares no seeds"),
+        ("duplicate_seeds", "repeated seeds"),
+        ("non_positive_max_steps", "max_steps"),
+    ],
+)
+def test_reproduce_refuses_tampered_manifests_before_loading_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+    expected_err: str,
+) -> None:
+    run_dir = _make_persisted_run(tmp_path, monkeypatch, seeds=(7,))
+    result_path = run_dir / "result.json"
+    run_path = run_dir / "run.json"
+    result_doc = json.loads(result_path.read_text(encoding="utf-8"))
+    run_doc = json.loads(run_path.read_text(encoding="utf-8"))
+
+    if kind == "empty_seeds":
+        result_doc["manifest"]["seeds"] = []
+        result_doc["episodes"] = []
+        run_doc["seed_set"]["seeds"] = []
+        run_doc["seed_set"]["digest"] = seed_digest(())
+        run_doc["episode_durations"] = []
+    elif kind == "duplicate_seeds":
+        result_doc["manifest"]["seeds"] = [7, 7]
+        result_doc["episodes"] = [result_doc["episodes"][0], result_doc["episodes"][0]]
+        run_doc["seed_set"]["seeds"] = [7, 7]
+        run_doc["seed_set"]["digest"] = seed_digest((7, 7))
+        run_doc["episode_durations"] = [0.1, 0.1]
+    else:
+        result_doc["manifest"]["max_steps"] = 0
+
+    result_path.write_text(json.dumps(result_doc), encoding="utf-8")
+    run_path.write_text(json.dumps(run_doc), encoding="utf-8")
+    capsys.readouterr()
+
+    def must_not_load() -> tuple[Env, Policy, int]:
+        raise AssertionError("fixture loaded for a tampered manifest")
+
+    monkeypatch.setattr(cli, "_load_fixture", must_not_load)
+    assert main(["reproduce", str(run_dir)]) == reproduce_command.EXIT_NOT_RUN
+    assert expected_err in capsys.readouterr().err
+
+
 @pytest.mark.skipif(
     importlib.util.find_spec("lerobot") is not None, reason="the fixture is installed here"
 )
@@ -353,18 +469,27 @@ def test_reproduce_without_the_fixture_says_so_and_exits_3(
     assert captured.out == ""
 
 
+@pytest.mark.parametrize(
+    ("num_threads", "cpu_capability", "named"),
+    [(1, "AVX2", "num_threads is 1"), (2, "AVX512", "cpu_capability is 'AVX512'")],
+)
 def test_reproduce_off_the_determinism_pin_runs_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    num_threads: int,
+    cpu_capability: str,
+    named: str,
 ) -> None:
     run_dir = _make_persisted_run(tmp_path, monkeypatch, seeds=(7,))
     capsys.readouterr()
 
     torch = types.SimpleNamespace(
         __version__="2.11.0+cpu",
-        get_num_threads=lambda: 1,
-        get_num_interop_threads=lambda: 1,
+        get_num_threads=lambda: num_threads,
+        get_num_interop_threads=lambda: num_threads,
         backends=types.SimpleNamespace(
-            cpu=types.SimpleNamespace(get_cpu_capability=lambda: "AVX2")
+            cpu=types.SimpleNamespace(get_cpu_capability=lambda: cpu_capability)
         ),
     )
 
@@ -381,5 +506,5 @@ def test_reproduce_off_the_determinism_pin_runs_nothing(
     assert main(["reproduce", str(run_dir)]) == reproduce_command.EXIT_NOT_RUN
     captured = capsys.readouterr()
     assert "determinism pin" in captured.err
-    assert "num_threads is 1" in captured.err
+    assert named in captured.err
     assert captured.out == ""

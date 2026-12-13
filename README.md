@@ -49,7 +49,7 @@ Four capabilities. Each is a claim this README only makes once a command proves 
 4. **Determinism** (pinned; cross-host evidence pending) — each episode records an
    action-trajectory hash, and every persisted run records the host it ran on, so a run can be
    compared with a re-run. The hash depends on torch's thread count and kernel instruction set, so
-   the image pins both, and `sweep` refuses to run off the pin (ruling D9b). D9b scopes the
+   the image pins both, and `sweep` and `reproduce` refuse to run off the pin (ruling D9b). D9b scopes the
    cross-host claim to bit-exact reproduction on any x86_64 host with AVX2 under that pin, but
    the claim is not made yet: no second host has shown a matching hash. Run-to-run equality is
    tested on one host.

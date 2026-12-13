@@ -2,9 +2,10 @@
 
 Loads a persisted run directory (`run.json` + `result.json` + `trajectories/`,
 and `gate.json` if present), re-runs its declared seed set through the harness
-under the fixture's monitors and the D9b determinism pin, and compares every
-manifest field, per-episode outcome/metric, action-trajectory hash (locating the
-first diverging step on mismatch), monitor flags, and optional gate verdict.
+under the fixture's monitors and the D9b determinism pin, and compares the
+manifest fields (`policy`, `env`, `max_steps`, `seeds`), per-episode
+outcome/metric, action-trajectory hash (locating the first diverging step on
+mismatch), monitor flags, and optional gate verdict.
 
 Exit codes:
 
@@ -22,6 +23,7 @@ import argparse
 import contextlib
 import dataclasses
 import json
+import math
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -32,6 +34,7 @@ from fathomline.core.protocols import Env, Monitor, Policy
 from fathomline.core.types import RunResult
 from fathomline.fakes import FakeEnv, FakePolicy
 from fathomline.gates.gate import GateConfig, evaluate
+from fathomline.monitors import flagged_episodes
 from fathomline.persist.compare import compare_runs, first_divergence
 from fathomline.persist.host import capture_host, pin_mismatches
 from fathomline.persist.rundir import RunDirError, read_run
@@ -45,6 +48,9 @@ EXIT_FIXTURE_UNAVAILABLE = 3
 
 #: Where published results live when `target` is a result ID (ruling D13).
 DEFAULT_RESULTS_DIR = Path("results")
+
+#: Tolerance for comparing `gate.json`'s 4-decimal rounded `lower_bound`.
+GATE_LOWER_BOUND_TOLERANCE = 1e-4
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +72,8 @@ class GateComparison:
     rerun_successes: int
     published_n: int
     rerun_n: int
+    published_lower_bound: float
+    rerun_lower_bound: float
     threshold: float
     min_n: int
     matched: bool
@@ -80,6 +88,9 @@ class ReproductionReport:
     seed_set_name: str
     seeds: tuple[int, ...]
     matched: bool
+    flagged: bool
+    published_flagged_episodes: int
+    rerun_flagged_episodes: int
     differences: tuple[str, ...]
     divergences: tuple[TrajectoryDivergence, ...]
     gate: GateComparison | None
@@ -130,6 +141,8 @@ def _compare_gate(
         diffs.append(f"gate successes: {published.successes} != {actual.successes}")
     if published.n != actual.episodes:
         diffs.append(f"gate n: {published.n} != {actual.episodes}")
+    if abs(published.lower_bound - actual.lower_bound) > GATE_LOWER_BOUND_TOLERANCE:
+        diffs.append(f"gate lower_bound: {published.lower_bound:.4f} != {actual.lower_bound:.4f}")
     return GateComparison(
         published_passed=published.passed,
         rerun_passed=actual.passed,
@@ -137,6 +150,8 @@ def _compare_gate(
         rerun_successes=actual.successes,
         published_n=published.n,
         rerun_n=actual.episodes,
+        published_lower_bound=published.lower_bound,
+        rerun_lower_bound=actual.lower_bound,
         threshold=published.threshold,
         min_n=published.min_n,
         matched=not diffs,
@@ -158,6 +173,11 @@ def _format_text(report: ReproductionReport) -> str:
             f"reproduce MISMATCH: {report.seed_set_name} "
             f"({total_diffs} difference(s) across {n} episodes)",
         ]
+    if report.flagged:
+        lines.append(
+            f"  FLAGGED: published {report.published_flagged_episodes}/{n}, "
+            f"rerun {report.rerun_flagged_episodes}/{n} episode(s) carry monitor flags"
+        )
     if report.gate is not None:
         pub_label = "PASS" if report.gate.published_passed else "FAIL"
         rerun_label = "PASS" if report.gate.rerun_passed else "FAIL"
@@ -208,6 +228,13 @@ def run(
         print(f"fathomline reproduce: {exc}", file=sys.stderr)
         return EXIT_NOT_RUN
     if published_gate is not None:
+        if not math.isfinite(published_gate.lower_bound):
+            print(
+                f"fathomline reproduce: invalid gate verdict in {run_dir}: "
+                f"lower_bound must be finite, got {published_gate.lower_bound!r}",
+                file=sys.stderr,
+            )
+            return EXIT_NOT_RUN
         try:
             gate_config = GateConfig(
                 threshold=published_gate.threshold, min_episodes=published_gate.min_n
@@ -268,16 +295,29 @@ def run(
     gate_comparison = (
         _compare_gate(gate_spec[0], rerun.result, gate_spec[1]) if gate_spec is not None else None
     )
+    pub_flagged = len(flagged_episodes(published.result))
+    rerun_flagged = len(flagged_episodes(rerun.result))
+    flagged = bool(pub_flagged or rerun_flagged)
     matched = not differences and (gate_comparison is None or gate_comparison.matched)
     report = ReproductionReport(
         run_dir=str(run_dir),
         seed_set_name=published.record.seed_set.name,
         seeds=published.record.seed_set.seeds,
         matched=matched,
+        flagged=flagged,
+        published_flagged_episodes=pub_flagged,
+        rerun_flagged_episodes=rerun_flagged,
         differences=differences,
         divergences=divergences,
         gate=gate_comparison,
     )
+    if flagged:
+        n = len(report.seeds)
+        print(
+            f"fathomline reproduce: FLAGGED: published {pub_flagged}/{n}, "
+            f"rerun {rerun_flagged}/{n} episode(s) raised monitor flags",
+            file=sys.stderr,
+        )
     if args.as_json:
         print(json.dumps(dataclasses.asdict(report), indent=2))
     else:
