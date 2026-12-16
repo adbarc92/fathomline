@@ -1,0 +1,253 @@
+{
+  "repo": "fathomline",
+  "roadmap": "docs/ROADMAP.md",
+  "built_from": "e190587",
+  "updated": "2026-12-15",
+  "constraints": [
+    {
+      "id": "K1",
+      "rule": "The core unit suite enforces 100% line+branch coverage (`uv run pytest --cov=fathomline`). The LeRobot adapter (`adapters/lerobot/adapter.py`) is omitted there per D11 and is covered by the `container` CI job.",
+      "learned_from": "code"
+    },
+    {
+      "id": "K2",
+      "rule": "Changes touching `Dockerfile`, `uv.lock`, `tests.lock`, `.github/workflows/`, or `src/fathomline/{adapters,core,persist,reproduce,cli.py}` trigger the `container` CI job.",
+      "learned_from": "docs/ROADMAP.md#D7"
+    }
+  ],
+  "omitted": [
+    {
+      "item": "After-G0.1-PX4",
+      "why": "Conditional post-G0.1 retargeting of the monitors onto a PX4/Gazebo stack; out of scope until G0.1 ships."
+    },
+    {
+      "item": "After-G0.1-G1.3b",
+      "why": "Post-G0.1 external adoption metric (>= 3 outside organizations using Fathomline in a real workflow); not buildable work."
+    },
+    {
+      "item": "After-G0.1-SweepBreadth",
+      "why": "Post-G0.1 perturbation-sweep breadth beyond the D10 set; first in the cut order."
+    }
+  ],
+  "nodes": [
+    {
+      "id": "G-GHCR",
+      "kind": "gate",
+      "title": "Owner grants GHCR write_package to the repo's Actions",
+      "status": "todo",
+      "exec_class": "computer-only",
+      "requires_gate": [
+        "web-ui"
+      ],
+      "source": "docs/ROADMAP.md#D13",
+      "deps": [],
+      "writes": [
+        "outside:ghcr-package-permissions"
+      ],
+      "open": [
+        "Grant write_package to adbarc92/fathomline Actions on ghcr.io/adbarc92/fathomline so PR #13 container CI succeeds?"
+      ],
+      "decision_card": {
+        "options": {
+          "A": "Grant write_package on ghcr.io/adbarc92/fathomline for Actions",
+          "B": "Switch CI container job to local-only build without GHCR push (amends D7/D13)"
+        },
+        "default": "A",
+        "blast_radius": "repo"
+      }
+    },
+    {
+      "id": "H1a",
+      "kind": "task",
+      "title": "Rebase PR #13 (CLI monitor wiring, Lane G follow-ups, reproduce) over #14",
+      "status": "doing",
+      "issue": 13,
+      "branch": "feat/g01-monitors-and-reproduce",
+      "exec_class": "autonomous",
+      "source": "docs/ROADMAP.md#lane-h",
+      "deps": [],
+      "writes": [
+        "src/fathomline/cli.py",
+        "src/fathomline/persist/",
+        "src/fathomline/reproduce/",
+        "src/fathomline/adapters/lerobot/",
+        "src/fathomline/monitors/observation_shift.py",
+        "docs/monitor-checks/check_monitors.py",
+        "docs/STATUS.md",
+        "tests/"
+      ],
+      "undo": "wide",
+      "size": "S",
+      "done_when": "PR #13 (feat/g01-monitors-and-reproduce) is rebased cleanly onto main after #14 with no conflict markers left; docs/STATUS.md keeps #14's trimmed shape and stays under 6 KB; docs/Status-2026-12-15.md is preserved byte-for-byte; `uv run pytest --cov=fathomline` reports 100% line+branch coverage; ruff check, ruff format --check and mypy --strict are clean; the rebased branch is force-pushed to the PR.",
+      "verify": "uv run pytest --cov=fathomline --cov-report=term-missing && uv run ruff check . && uv run ruff format --check . && uv run mypy && fresh-context review"
+    },
+    {
+      "id": "H1b",
+      "kind": "task",
+      "title": "PR #13 container CI green on a CI runner, then merged",
+      "status": "todo",
+      "issue": 13,
+      "branch": "feat/g01-monitors-and-reproduce",
+      "exec_class": "computer-only",
+      "requires_gate": [
+        "docker"
+      ],
+      "source": "docs/ROADMAP.md#lane-h",
+      "deps": [
+        {
+          "on": "G-GHCR",
+          "hard": true,
+          "why": "The container job pushes to GHCR before its smoke steps and fails with permission_denied: write_package until the owner grants the package permission (or option B amends D7/D13)."
+        },
+        {
+          "on": "H1a",
+          "hard": true,
+          "why": "CI must run on the rebased PR #13 head; a run on the stale pre-#14 branch neither merges cleanly nor proves the shipped code."
+        }
+      ],
+      "writes": [
+        ".github/workflows/ci.yml"
+      ],
+      "undo": "wide",
+      "size": "S",
+      "done_when": "On PR #13, unit, lint and container are all green: the container job pushes ghcr.io/adbarc92/fathomline:pr-13, runs `eval --episodes 1` to a schema-v1 result, the two smoke sweeps compare equal on the runner, and `check_loaded_pipeline.py` passes at its 0.01 frame-statistics tolerance on a CI runner for the first time; PR #13 is merged to main by the owner per D8.",
+      "verify": "gh pr checks 13 shows unit, lint and container passing; the container log shows the 'The loaded pipeline matches its pins' step green with check_loaded_pipeline.py at tolerance 0.01; gh pr view 13 --json state reports MERGED"
+    },
+    {
+      "id": "H2",
+      "kind": "task",
+      "title": "D9b cross-host check: CI container vs local x86_64 AVX2 action hash",
+      "status": "todo",
+      "exec_class": "computer-only",
+      "requires_gate": [
+        "docker"
+      ],
+      "source": "docs/ROADMAP.md#D9b",
+      "deps": [
+        {
+          "on": "H1b",
+          "hard": true,
+          "why": "The CI-side smoke-set action hashes only exist once the container job runs green on a CI runner, which waits on PR #13's container CI."
+        }
+      ],
+      "writes": [
+        "docs/SPIKE-cross-host-d9b.md"
+      ],
+      "undo": "cheap",
+      "size": "M",
+      "done_when": "docs/SPIKE-cross-host-d9b.md records the smoke seed set's per-episode action-trajectory hashes from the CI container (with its run.json host facts: CPU model, avx2/avx512f flags) and from a local x86_64 AVX2 host running the same image digest under the D9b pin (OMP_NUM_THREADS=2, ATEN_CPU_CAPABILITY=avx2), and states the outcome: the hashes are equal and the D9b cross-host claim is supported, or the first divergence is reported with both hosts' facts and no cross-host claim is made.",
+      "verify": "On the local AVX2 host: docker run --rm -v \"$PWD/runs:/app/runs\" ghcr.io/adbarc92/fathomline:sha-<main-sha> sweep --seed-set smoke --run-dir runs/local; compare_runs of runs/local against the CI run's result.json is quoted in the spike doc with both run.json host blocks; fresh-context review"
+    },
+    {
+      "id": "H3a",
+      "kind": "task",
+      "title": "Publish the first monitored result (0.9 deliberate FAIL) and the README proving table",
+      "status": "todo",
+      "exec_class": "computer-only",
+      "requires_gate": [
+        "docker"
+      ],
+      "source": "docs/ROADMAP.md#D14a",
+      "deps": [
+        {
+          "on": "H1b",
+          "hard": true,
+          "why": "The published result must come from CLI runs under fixture_monitors() and must be reproducible with `reproduce`; both land only when PR #13 merges."
+        },
+        {
+          "on": "H2",
+          "hard": true,
+          "why": "Anyone can rerun the published reproduction command on their own host, so the D9b cross-host scope must be checked (or narrowed) before a result that relies on it is published."
+        }
+      ],
+      "writes": [
+        "results/",
+        "README.md"
+      ],
+      "undo": "wide",
+      "size": "M",
+      "done_when": "results/<result-id>/ holds the first published result: a monitored `sweep` over the published seed set in the pinned image, gated at threshold 0.9 per D14a, which FAILs deliberately (Clopper-Pearson lower bound below 0.9), with the result stating the threshold was set knowing that outcome; README.md has a proving-command table with one command per claim; `docker run … reproduce <result-id>` exits 0 and reports MATCH against the committed result.json (the G0.1-early target row).",
+      "verify": "docker run --rm ghcr.io/adbarc92/fathomline:main reproduce <result-id> exits 0 with MATCH; fathomline gate on the committed run reports FAIL at 0.9 with no monitor flags; every README proving command is run once and its output matches the table; CI green on main"
+    },
+    {
+      "id": "G-G01",
+      "kind": "gate",
+      "title": "Approve the G0.1 tag and the v0.1.0 image",
+      "status": "todo",
+      "exec_class": "remote-decision",
+      "requires_gate": [
+        "human-taste"
+      ],
+      "source": "docs/ROADMAP.md#D13",
+      "deps": [
+        {
+          "on": "H3a",
+          "hard": true,
+          "why": "The release decision is made on the published result, its reproduce MATCH and the README proving table; none exist before H3a."
+        }
+      ],
+      "writes": [
+        "outside:ghcr-release-tag"
+      ],
+      "open": [
+        "Approve tagging G0.1 and publishing ghcr.io/adbarc92/fathomline:v0.1.0?"
+      ],
+      "decision_card": {
+        "options": {
+          "A": "Tag G0.1 and publish ghcr.io/adbarc92/fathomline:v0.1.0",
+          "B": "Hold G0.1 tag for additional polish"
+        },
+        "default": "A",
+        "blast_radius": "prod-deploy"
+      }
+    },
+    {
+      "id": "H3b",
+      "kind": "task",
+      "title": "Tag G0.1, publish the v0.1.0 image and the GitHub release",
+      "status": "todo",
+      "exec_class": "computer-only",
+      "requires_gate": [
+        "docker",
+        "prod-deploy"
+      ],
+      "source": "docs/ROADMAP.md#D13",
+      "deps": [
+        {
+          "on": "G-G01",
+          "hard": true,
+          "why": "A pushed tag, a published image and a public release cannot be cleanly withdrawn once pulled, so they wait on the owner's explicit approval."
+        }
+      ],
+      "writes": [
+        "outside:github-release-g01"
+      ],
+      "undo": "hard",
+      "size": "S",
+      "done_when": "Tag v0.1.0 (G0.1) is pushed; ghcr.io/adbarc92/fathomline:v0.1.0 is published and publicly pullable; a GitHub release for G0.1 links the published result and its reproduce command; `docker run --rm ghcr.io/adbarc92/fathomline:v0.1.0 reproduce <result-id>` exits 0 with MATCH on a clean host.",
+      "verify": "docker logout ghcr.io && docker pull ghcr.io/adbarc92/fathomline:v0.1.0 succeeds; docker run --rm ghcr.io/adbarc92/fathomline:v0.1.0 reproduce <result-id> exits 0 with MATCH; gh release view v0.1.0 shows the release and its links"
+    },
+    {
+      "id": "H4",
+      "kind": "task",
+      "title": "Nightly full published sweep workflow",
+      "status": "todo",
+      "exec_class": "autonomous",
+      "source": "docs/ROADMAP.md#D7",
+      "deps": [
+        {
+          "on": "H3a",
+          "hard": true,
+          "why": "The nightly job re-runs the published sweep and compares it to the committed result, which only exists after H3a."
+        }
+      ],
+      "writes": [
+        ".github/workflows/nightly.yml"
+      ],
+      "undo": "wide",
+      "size": "S",
+      "done_when": ".github/workflows/nightly.yml runs the full published sweep in the GHCR image under the D9b pin on a nightly cron and on push to main per D7 (plus workflow_dispatch), with fixture_monitors() attached, and fails if the run differs from the committed results/ entry (compare_runs) or is flagged; ci.yml is not modified; the PR is open with CI green.",
+      "verify": "actionlint .github/workflows/nightly.yml is clean; PR CI green, including the container job that K2 triggers; fresh-context review"
+    }
+  ]
+}
