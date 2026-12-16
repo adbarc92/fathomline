@@ -32,7 +32,7 @@ import json
 import statistics
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -64,14 +64,15 @@ class _FrameStats:
     name = "check-frame-stats"
     CAMERAS = ("observation.images.image", "observation.images.image2")
 
-    def __init__(self) -> None:
+    def __init__(self, frame_statistics: Callable[..., Mapping[str, float]]) -> None:
+        self._frame_statistics = frame_statistics
         self.frames: dict[str, list[tuple[float, float]]] = {key: [] for key in self.CAMERAS}
 
     def on_step(self, record: Any) -> Sequence[Any]:
         for key in self.CAMERAS:
-            gray = record.observation[key][0].float().mean(dim=0) * 255.0
-            noise = (gray[:, 1:] - gray[:, :-1]).abs().mean()
-            self.frames[key].append((float(gray.mean()), float(noise)))
+            prefix = key.rsplit(".", 1)[-1]
+            stats = self._frame_statistics(record.observation, camera=key)
+            self.frames[key].append((stats[f"{prefix}.brightness"], stats[f"{prefix}.noise"]))
         return ()
 
     def summary(self) -> dict[str, Any]:
@@ -155,7 +156,7 @@ def run(condition: str, seeds: range, out: Path, spike: Path, step_limit: int | 
     for seed in seeds:
         frames.clear()
         noise[0] = np.random.default_rng(seed)
-        peak, frame_stats = _ArmPeak(LIBERO_ARM_DIMS), _FrameStats()
+        peak, frame_stats = _ArmPeak(LIBERO_ARM_DIMS), _FrameStats(frame_statistics)
         start = time.perf_counter()
         result = run_episode(
             env,

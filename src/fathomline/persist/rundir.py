@@ -119,6 +119,18 @@ def read_run(run_dir: Path) -> PersistedRun:
     """Read a run directory back, refusing one that is incomplete or inconsistent."""
     result = _read_result(run_dir / RESULT_FILENAME)
     record = _read_record(run_dir / RUN_FILENAME)
+    if not result.manifest.seeds:
+        raise RunDirError(f"{run_dir}: {RESULT_FILENAME} declares no seeds")
+    if len(set(result.manifest.seeds)) != len(result.manifest.seeds):
+        repeated = sorted(
+            {seed for seed in result.manifest.seeds if result.manifest.seeds.count(seed) > 1}
+        )
+        raise RunDirError(f"{run_dir}: {RESULT_FILENAME} declares repeated seeds {repeated}")
+    if result.manifest.max_steps < 1:
+        raise RunDirError(
+            f"{run_dir}: {RESULT_FILENAME} has max_steps={result.manifest.max_steps}, "
+            "must be at least 1"
+        )
     ran = tuple(episode.seed for episode in result.episodes)
     if ran != result.manifest.seeds:
         raise RunDirError(

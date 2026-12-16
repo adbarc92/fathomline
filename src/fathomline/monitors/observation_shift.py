@@ -38,9 +38,9 @@ class FrameBand:
         if not bands:
             raise ValueError("a FrameBand needs at least one band")
         for stat, (low, high) in bands.items():
-            if not (math.isfinite(low) and math.isfinite(high) and low <= high):
+            if not (math.isfinite(low) and math.isfinite(high) and low < high):
                 raise ValueError(
-                    f"band for {stat} must be finite with low <= high, got {(low, high)}"
+                    f"band for {stat} must be finite with low < high, got {(low, high)}"
                 )
         self._bands = dict(bands)
         self._extract = extract
