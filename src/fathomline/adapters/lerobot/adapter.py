@@ -22,7 +22,7 @@ import enum
 import hashlib
 import importlib.metadata
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 from lerobot.configs.policies import PreTrainedConfig
@@ -36,12 +36,16 @@ from lerobot.utils.random_utils import set_seed
 from fathomline.adapters.lerobot import pins
 from fathomline.core.types import Action, ArtifactRef, Observation, Transition
 
+if TYPE_CHECKING:
+    from fathomline.monitors.framework import MonitorSuite
+
 __all__ = [
     "THIRD_PERSON_CAMERA",
     "LeRobotEnv",
     "LeRobotPolicy",
     "frame_statistics",
     "load_fixture",
+    "load_monitors",
 ]
 
 
@@ -184,17 +188,33 @@ class LeRobotPolicy:
 THIRD_PERSON_CAMERA = "observation.images.image"
 
 
-def frame_statistics(observation: Observation) -> dict[str, float]:
-    """Brightness and noise of the third-person frame, in 0-255 gray levels (D10 condition 3).
+def frame_statistics(
+    observation: Observation, *, camera: str = THIRD_PERSON_CAMERA
+) -> dict[str, float]:
+    """Brightness and noise of one camera's frame, in 0-255 gray levels (D10 condition 3).
 
     The envelope spike's two statistics, read from the tensor the policy is handed: the
     channel-mean gray level, and the mean absolute difference between horizontal neighbours,
-    which sensor noise raises and dim light lowers.
+    which sensor noise raises and dim light lowers. Defaults to the third-person camera.
     """
-    image: Any = observation[THIRD_PERSON_CAMERA]
+    image: Any = observation[camera]
     gray = image[0].float().mean(dim=0) * 255.0
     noise = (gray[:, 1:] - gray[:, :-1]).abs().mean()
-    return {"image.brightness": float(gray.mean()), "image.noise": float(noise)}
+    prefix = camera.rsplit(".", 1)[-1]
+    return {f"{prefix}.brightness": float(gray.mean()), f"{prefix}.noise": float(noise)}
+
+
+def load_monitors(env: Any, policy: Any) -> MonitorSuite:
+    """The declared D10 monitor suite wired to this loaded fixture."""
+    from fathomline.monitors import fixture_monitors
+
+    def loaded_pipeline() -> dict[str, str]:
+        return {**env.loaded_pipeline(), **policy.loaded_pipeline()}
+
+    return fixture_monitors(
+        loaded_pipeline=loaded_pipeline,
+        frame_statistics=frame_statistics,
+    )
 
 
 def _steps(processor: Any, kind: str) -> list[Any]:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 import types
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,9 +17,15 @@ import pytest
 
 from fathomline import cli
 from fathomline.cli import main
-from fathomline.core import Env, Policy
+from fathomline.core import Env, Monitor, Policy
 from fathomline.fakes import FakeEnv, FakePolicy
 from fathomline.gates import command as gate_command
+from fathomline.monitors import (
+    LIBERO_FRAME_BANDS,
+    LIBERO_INSTRUCTIONS,
+    LIBERO_LOADED_PIPELINE,
+    fixture_monitors,
+)
 from fathomline.persist import command as sweep_command
 from fathomline.persist import compare_runs, read_run, seed_digest
 
@@ -29,6 +36,10 @@ EXIT_FIXTURE_UNAVAILABLE = 3
 def _fake_fixture() -> tuple[Env, Policy, int]:
     print("progress chatter a library prints on stdout")
     return FakeEnv(success_rate=1.0), FakePolicy(), 10
+
+
+def _no_monitors(_env: Env, _policy: Policy) -> Sequence[Monitor]:
+    return ()
 
 
 @pytest.fixture
@@ -46,6 +57,7 @@ def lock(tmp_path: Path) -> Path:
 def fake_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_fixture_installed", lambda: True)
     monkeypatch.setattr(cli, "_load_fixture", _fake_fixture)
+    monkeypatch.setattr(cli, "_load_monitors", _no_monitors)
     # The fakes never import torch, so there is nothing for the pin to check.
     monkeypatch.delitem(sys.modules, "torch", raising=False)
 
@@ -129,6 +141,7 @@ def test_the_default_run_directory_is_named_for_the_set_and_the_time(
         args,
         fixture_installed=lambda: True,
         load_fixture=_fake_fixture,
+        load_monitors=_no_monitors,
         argv=["sweep"],
         now=lambda: datetime(2026, 10, 26, 1, 2, 3, tzinfo=UTC),
     )
@@ -227,7 +240,11 @@ def test_a_run_directory_that_appears_during_the_sweep_is_not_overwritten(
         ["sweep", "--seed-set", "pair", "--lock", str(lock), "--run-dir", str(run_dir)]
     )
     code = sweep_command.run(
-        args, fixture_installed=lambda: True, load_fixture=loads_then_collides, argv=["sweep"]
+        args,
+        fixture_installed=lambda: True,
+        load_fixture=loads_then_collides,
+        load_monitors=_no_monitors,
+        argv=["sweep"],
     )
     assert code == sweep_command.EXIT_NOT_PERSISTED
     assert list(run_dir.iterdir()) == []
@@ -255,3 +272,68 @@ def test_the_seed_set_is_required() -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["sweep"])
     assert exit_info.value.code == 2
+
+
+@pytest.mark.usefixtures("fake_fixture")
+def test_sweep_runs_under_fixture_monitors_persists_flags_reports_flagged_and_fails_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seeds = tuple(range(1000, 1010))
+    ten_lock = tmp_path / "ten.lock"
+    ten_lock.write_text(
+        "version = 1\n[seed_sets.ten]\n"
+        f'description = "ten"\nseeds = {list(seeds)}\ndigest = "{seed_digest(seeds)}"\n',
+        encoding="utf-8",
+    )
+
+    class _Policy7D(FakePolicy):
+        def act(self, observation: object) -> tuple[float, ...]:
+            return (0.0,) * 7
+
+    def flagged_fixture() -> tuple[Env, Policy, int]:
+        env = FakeEnv(
+            success_rate=1.0,
+            perturb=lambda obs: {**obs, "task": sorted(LIBERO_INSTRUCTIONS)},
+        )
+        return env, _Policy7D(), 10
+
+    def flagged_monitors(_env: Env, _policy: Policy) -> Sequence[Monitor]:
+        in_band = {stat: (low + high) / 2 for stat, (low, high) in LIBERO_FRAME_BANDS.items()}
+        dimmed = {**in_band, "image.brightness": 37.0}
+        return (
+            fixture_monitors(
+                loaded_pipeline=lambda: LIBERO_LOADED_PIPELINE,
+                frame_statistics=lambda _obs: dimmed,
+            ),
+        )
+
+    monkeypatch.setattr(cli, "_load_fixture", flagged_fixture)
+    monkeypatch.setattr(cli, "_load_monitors", flagged_monitors)
+
+    run_dir = tmp_path / "flagged-sweep"
+    assert (
+        main(["sweep", "--seed-set", "ten", "--lock", str(ten_lock), "--run-dir", str(run_dir)])
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert captured.out == f"{run_dir}\n"
+    assert "FLAGGED (10/10 episodes)" in captured.err
+
+    persisted = read_run(run_dir)
+    assert all(episode.success for episode in persisted.result.episodes)
+    assert all(episode.flags for episode in persisted.result.episodes)
+    assert any(flag.monitor == "observation-shift" for flag in persisted.result.episodes[0].flags)
+
+    assert main(["report", str(run_dir)]) == 0
+    report_out = capsys.readouterr().out
+    assert "# Fathomline run report: FLAGGED" in report_out
+    assert "observation-shift" in report_out
+
+    # 10/10 has Clopper-Pearson lower bound 0.6915 >= 0.5, so ONLY the monitor flag fails the gate.
+    assert (
+        main(["gate", str(run_dir / "result.json"), "--threshold", "0.5", "--min-episodes", "10"])
+        == gate_command.EXIT_FAILED
+    )
+    gate_out = capsys.readouterr().out
+    reason_lines = [line for line in gate_out.splitlines() if line.startswith("  - ")]
+    assert reason_lines == ["  - flagged: 10 episode(s) carry monitor flags"]

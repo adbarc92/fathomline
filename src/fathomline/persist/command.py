@@ -31,7 +31,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fathomline.core.loop import run_sweep
-from fathomline.core.protocols import Env, Policy
+from fathomline.core.protocols import Env, Monitor, Policy
+from fathomline.monitors import flagged_episodes
 from fathomline.persist.host import capture_host, pin_mismatches
 from fathomline.persist.lock import DEFAULT_LOCK, LockError, seed_set
 from fathomline.persist.rundir import RunDirError, write_run
@@ -66,6 +67,7 @@ def run(
     *,
     fixture_installed: Callable[[], bool],
     load_fixture: Callable[[], tuple[Env, Policy, int]],
+    load_monitors: Callable[[Env, Policy], Sequence[Monitor]],
     argv: Sequence[str],
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
@@ -95,6 +97,7 @@ def run(
     # LeRobot and LIBERO print progress on stdout; stdout is reserved for the run directory.
     with contextlib.redirect_stdout(sys.stderr):
         env, policy, max_steps = load_fixture()
+        monitors = load_monitors(env, policy)
     # Read once the fixture has imported torch, and checked before any episode runs:
     # a run off the pin is outside the determinism claim, so it is not made at all.
     host = capture_host()
@@ -105,7 +108,7 @@ def run(
         )
         return EXIT_NOT_RUN
     with contextlib.redirect_stdout(sys.stderr):
-        sweep = run_sweep(env, policy, seeds=declared.seeds, max_steps=max_steps)
+        sweep = run_sweep(env, policy, seeds=declared.seeds, max_steps=max_steps, monitors=monitors)
     try:
         write_run(
             run_dir,
@@ -119,8 +122,13 @@ def run(
         print(f"fathomline sweep: the sweep ran but was not persisted: {exc}", file=sys.stderr)
         return EXIT_NOT_PERSISTED
     successes = sum(episode.success for episode in sweep.result.episodes)
+    flagged = flagged_episodes(sweep.result)
+    flag_note = (
+        f"; FLAGGED ({len(flagged)}/{len(sweep.result.episodes)} episodes)" if flagged else ""
+    )
     print(
-        f"fathomline sweep: {declared.name}: {successes}/{len(sweep.result.episodes)} succeeded",
+        f"fathomline sweep: {declared.name}: "
+        f"{successes}/{len(sweep.result.episodes)} succeeded{flag_note}",
         file=sys.stderr,
     )
     print(run_dir)

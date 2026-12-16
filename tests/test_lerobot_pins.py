@@ -84,6 +84,22 @@ def test_the_package_hands_out_whatever_the_adapter_builds(monkeypatch: pytest.M
     assert lerobot.load_fixture() is fixture
 
 
+def test_the_package_hands_out_the_adapters_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`load_monitors` delegates to the adapter's D10 monitor suite."""
+    env, policy, suite = object(), object(), object()
+    seen: list[tuple[object, object]] = []
+
+    def fake_load_monitors(e: object, p: object) -> object:
+        seen.append((e, p))
+        return suite
+
+    stand_in = types.ModuleType("fathomline.adapters.lerobot.adapter")
+    stand_in.load_monitors = fake_load_monitors  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, stand_in.__name__, stand_in)
+    assert lerobot.load_monitors(env, policy) == (suite,)  # type: ignore[arg-type]
+    assert seen == [(env, policy)]
+
+
 def test_installed_reports_whether_lerobot_can_be_found(monkeypatch: pytest.MonkeyPatch) -> None:
     real_find_spec = importlib.util.find_spec
     for present in (True, False):

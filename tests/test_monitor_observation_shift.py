@@ -191,7 +191,7 @@ def test_no_bands_is_refused() -> None:
         FrameBand(bands={}, extract=lambda _o: CLEAN)
 
 
-@pytest.mark.parametrize("band", [(5.0, 4.0), (math.nan, 1.0), (0.0, math.inf)])
+@pytest.mark.parametrize("band", [(5.0, 4.0), (5.0, 5.0), (math.nan, 1.0), (0.0, math.inf)])
 def test_a_band_that_is_not_a_finite_low_to_high_interval_is_refused(
     band: tuple[float, float],
 ) -> None:

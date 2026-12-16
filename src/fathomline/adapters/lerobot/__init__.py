@@ -14,9 +14,11 @@ import importlib.util
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from fathomline.core.protocols import Env, Policy
+    from collections.abc import Sequence
 
-__all__ = ["installed", "load_fixture"]
+    from fathomline.core.protocols import Env, Monitor, Policy
+
+__all__ = ["installed", "load_fixture", "load_monitors"]
 
 
 def installed() -> bool:
@@ -33,3 +35,10 @@ def load_fixture() -> tuple[Env, Policy, int]:
     from fathomline.adapters.lerobot.adapter import load_fixture as _load_fixture
 
     return _load_fixture()
+
+
+def load_monitors(env: Env, policy: Policy) -> Sequence[Monitor]:
+    """The D1 fixture's declared monitors (D10), wired to `env` and `policy`."""
+    from fathomline.adapters.lerobot.adapter import load_monitors as _load_monitors
+
+    return (_load_monitors(env, policy),)

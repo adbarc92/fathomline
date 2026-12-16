@@ -1,10 +1,10 @@
 """Command-line entry point.
 
-`eval` runs the pinned LeRobot fixture (D1) through the core's step loop and
-prints result schema v1 as JSON on stdout; everything else goes to stderr. The
-other subcommands exit non-zero and say they are not implemented, because the
-alternative — a command that prints something result-shaped before anything is
-measured — is the exact failure this project exists to argue against.
+`eval`, `sweep`, `gate`, `report`, and `reproduce` wire the harness end to end:
+`eval` and `sweep` run the pinned LeRobot fixture (D1) under its declared D10
+monitors; `gate` judges a persisted result; `report` renders Markdown with no
+re-run; `reproduce` re-runs a persisted run directory and verifies bit-exact
+reproduction.
 """
 
 from __future__ import annotations
@@ -17,10 +17,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from fathomline import __version__
-from fathomline.core import Env, Policy, RunManifest, RunResult, run_episode, to_document
+from fathomline.core import Env, Monitor, Policy, RunManifest, RunResult, run_episode, to_document
 from fathomline.gates import command as gate_command
+from fathomline.monitors import flagged_episodes
 from fathomline.persist import command as sweep_command
 from fathomline.report import RESULT_FILENAME, ReportError, report_run_dir
+from fathomline.reproduce import command as reproduce_command
 
 #: `eval` is declared but unbuilt. Distinct from 1 so a future real failure of
 #: the eval loop is never mistaken for "this command does not exist yet".
@@ -34,13 +36,13 @@ EXIT_FIXTURE_UNAVAILABLE = 3
 #: LeRobot's default, and the seed every spike measurement used.
 DEFAULT_SEED = 1000
 
-#: Every subcommand the harness will have. Each is a stub until its lane lands.
+#: Every subcommand the harness exposes.
 COMMANDS = {
     "eval": "run the pinned fixture for N episodes and print the result as JSON",
     "sweep": "run the pinned fixture over a declared seed set and persist the run",
     "gate": "pass or fail a persisted run against a declared threshold and minimum n",
     "report": "render a Markdown report from a persisted run directory",
-    "reproduce": "re-run a published result and compare (not implemented)",
+    "reproduce": "re-run a persisted result and verify bit-exact reproduction",
 }
 
 
@@ -67,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gate_command.add_arguments(subparsers["gate"])
     sweep_command.add_arguments(subparsers["sweep"])
+    reproduce_command.add_arguments(subparsers["reproduce"])
     subparsers["report"].add_argument(
         "run_dir", type=Path, help=f"a run directory holding {RESULT_FILENAME}"
     )
@@ -93,6 +96,13 @@ def _load_fixture() -> tuple[Env, Policy, int]:
     return load_fixture()
 
 
+def _load_monitors(env: Env, policy: Policy) -> Sequence[Monitor]:
+    """The real fixture's declared monitors (D10). Imported lazily like `_load_fixture`."""
+    from fathomline.adapters.lerobot import load_monitors
+
+    return load_monitors(env, policy)
+
+
 def _eval(episodes: int, first_seed: int) -> int:
     # Checked up front rather than by catching ModuleNotFoundError: a module missing
     # inside an installed stack is a broken image, and must not read "not installed".
@@ -107,9 +117,20 @@ def _eval(episodes: int, first_seed: int) -> int:
     # LeRobot and LIBERO print progress on stdout; stdout is reserved for the result.
     with contextlib.redirect_stdout(sys.stderr):
         env, policy, max_steps = _load_fixture()
-        results = tuple(run_episode(env, policy, seed=seed, max_steps=max_steps) for seed in seeds)
+        monitors = _load_monitors(env, policy)
+        results = tuple(
+            run_episode(env, policy, seed=seed, max_steps=max_steps, monitors=monitors)
+            for seed in seeds
+        )
     manifest = RunManifest.capture(env=env, policy=policy, seeds=seeds, max_steps=max_steps)
-    print(json.dumps(to_document(RunResult(manifest=manifest, episodes=results)), indent=2))
+    result = RunResult(manifest=manifest, episodes=results)
+    if flagged := flagged_episodes(result):
+        print(
+            f"fathomline eval: FLAGGED: {len(flagged)}/{len(results)} episode(s) "
+            "raised monitor flags",
+            file=sys.stderr,
+        )
+    print(json.dumps(to_document(result), indent=2))
     return 0
 
 
@@ -136,18 +157,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             args,
             fixture_installed=_fixture_installed,
             load_fixture=_load_fixture,
+            load_monitors=_load_monitors,
             argv=list(sys.argv[1:] if argv is None else argv),
         )
 
     if args.command == "report":
         return _report(args.run_dir)
 
-    print(
-        f"fathomline {args.command} is not implemented yet: "
-        "no policy is loaded and nothing is measured.",
-        file=sys.stderr,
+    return reproduce_command.run(
+        args,
+        fixture_installed=_fixture_installed,
+        load_fixture=_load_fixture,
+        load_monitors=_load_monitors,
     )
-    return EXIT_NOT_IMPLEMENTED
 
 
 def _report(run_dir: Path) -> int:

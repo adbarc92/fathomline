@@ -4,13 +4,14 @@
 to measure depth before trusting the water. This measures whether a policy actually works, rather
 than reporting that it does.
 
-> **Status: early build.** `eval` runs the pinned fixture (SmolVLA on LIBERO `libero_object`
-> task 0) for real inside the container image, and prints a schema-v1 result as JSON. Outside the
-> image, where the Linux-only LeRobot stack is absent, it says so and exits **3**. `sweep` runs a
-> seed set declared in [`tests.lock`](tests.lock) and persists a run directory
-> ([format](docs/run-directory.md)); `gate` and `report` work on persisted results. `reproduce`
-> is not built yet and exits **2**.
-> No result is published yet. Current state: [`docs/STATUS.md`](docs/STATUS.md).
+> **Status: early build.** `eval` and `sweep` run the pinned fixture (SmolVLA on LIBERO
+> `libero_object` task 0, replanning every 10 actions per D1a) under its declared D10 monitors
+> inside the container image; outside the image, where the Linux-only LeRobot stack is absent, they
+> say so and exit **3**. `sweep` runs a seed set declared in [`tests.lock`](tests.lock) and persists
+> a run directory ([format](docs/run-directory.md)); `gate` and `report` work on persisted results;
+> `reproduce` re-runs a persisted run directory and verifies bit-exact reproduction.
+> No real result is published yet (live container and cross-host verification await GHCR package
+> write permission). Current state: [`docs/STATUS.md`](docs/STATUS.md).
 
 **Every claim below has a command that proves it.** A claim without one does not belong in this
 file — that rule is the point of the project, so it applies to the project's own README first.
@@ -27,7 +28,8 @@ file — that rule is the point of the project, so it applies to the project's o
 | `sweep` runs a declared seed set in the image and persists a run directory that `report` reads with no re-run | `docker run --rm --network none -v "$PWD/runs:/app/runs" fathomline sweep --seed-set smoke --run-dir runs/smoke && uv run fathomline report runs/smoke` |
 | Two sweeps of one seed set are equal on per-episode metrics and the action hash, and the check fails when the seed is removed (on the fake fixture, on one host) | `uv run pytest tests/test_determinism.py -v` |
 | `sweep` refuses to run off the determinism pin (ruling D9b): wrong torch thread count or kernel instruction set → exit **2**, nothing run (on the fake fixture, with a stand-in torch) | `uv run pytest tests/test_sweep_cli.py -k pin -v` |
-| Unbuilt commands admit it | `uv run fathomline reproduce; echo $?` → prints the reason, exits **2** |
+| `eval` and `sweep` run under the declared D10 monitors, surface flags, and fail the gate even at 100% episode success (on the fake fixture) | `uv run pytest tests/test_cli.py tests/test_sweep_cli.py -k fixture_monitors -v` |
+| `reproduce` re-runs a persisted run and verifies bit-exact equality on outcomes, action hashes, monitor flags, and gate verdict (proved on the committed fake run; live cross-host container verification awaits GHCR write permission) | `uv run fathomline reproduce tests/fixtures/persist/week2-run --fake; echo $?` → prints `reproduce MATCH`, exits **0** (`uv run pytest tests/test_reproduce.py -v` proves mismatch detection and exit **3** without `lerobot`) |
 
 ## What it does, and what it will do
 
@@ -39,10 +41,11 @@ Four capabilities. Each is a claim this README only makes once a command proves 
    i.e. a one-sided 97.5% lower confidence bound (ruling D6).
 2. **A structured report** (built) — machine-readable first, human-readable second, regenerable
    from saved results without re-running.
-3. **Out-of-envelope flagging** (framework built; conditions planned) — the conditions a run was
-   tested for are written down first, and a run outside them is **flagged, never silently
-   reported**. The gate never passes a flagged run. Which conditions are monitored is open
-   (ruling D10).
+3. **Out-of-envelope flagging** (built; D10 monitors wired into `eval`, `sweep`, and `reproduce`) —
+   the conditions a run was tested for are written down first (ruling D10: loaded pipeline
+   provenance, ±1.1 arm action bound, third-person frame brightness/noise band, exact task
+   instruction; see [`docs/MONITORS.md`](docs/MONITORS.md)), and a run outside them is **flagged,
+   never silently reported**. The gate never passes a flagged run.
 4. **Determinism** (pinned; cross-host evidence pending) — each episode records an
    action-trajectory hash, and every persisted run records the host it ran on, so a run can be
    compared with a re-run. The hash depends on torch's thread count and kernel instruction set, so
