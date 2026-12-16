@@ -2,7 +2,7 @@
   "repo": "fathomline",
   "roadmap": "docs/ROADMAP.md",
   "built_from": "e190587",
-  "updated": "2026-12-15",
+  "updated": "2026-12-16",
   "constraints": [
     {
       "id": "K1",
@@ -45,7 +45,7 @@
         "outside:ghcr-package-permissions"
       ],
       "open": [
-        "Grant write_package to adbarc92/fathomline Actions on ghcr.io/adbarc92/fathomline so PR #13 container CI succeeds?"
+        "Grant write_package to adbarc92/fathomline Actions on ghcr.io/adbarc92/fathomline so main container CI succeeds?"
       ],
       "decision_card": {
         "options": {
@@ -60,7 +60,7 @@
       "id": "H1a",
       "kind": "task",
       "title": "Rebase PR #13 (CLI monitor wiring, Lane G follow-ups, reproduce) over #14",
-      "status": "doing",
+      "status": "done",
       "issue": 13,
       "branch": "feat/g01-monitors-and-reproduce",
       "exec_class": "autonomous",
@@ -79,15 +79,14 @@
       "undo": "wide",
       "size": "S",
       "done_when": "PR #13 (feat/g01-monitors-and-reproduce) is rebased cleanly onto main after #14 with no conflict markers left; docs/STATUS.md keeps #14's trimmed shape and stays under 6 KB; docs/Status-2026-12-15.md is preserved byte-for-byte; `uv run pytest --cov=fathomline` reports 100% line+branch coverage; ruff check, ruff format --check and mypy --strict are clean; the rebased branch is force-pushed to the PR.",
-      "verify": "uv run pytest --cov=fathomline --cov-report=term-missing && uv run ruff check . && uv run ruff format --check . && uv run mypy && fresh-context review"
+      "verify": "uv run pytest --cov=fathomline --cov-report=term-missing && uv run ruff check . && uv run ruff format --check . && uv run mypy && fresh-context review",
+      "note": "Merged to main in PR #13 (907dc89) at 2026-12-16T17:37:33Z."
     },
     {
       "id": "H1b",
       "kind": "task",
-      "title": "PR #13 container CI green on a CI runner, then merged",
+      "title": "Container CI green on main push after G-GHCR grant",
       "status": "todo",
-      "issue": 13,
-      "branch": "feat/g01-monitors-and-reproduce",
       "exec_class": "computer-only",
       "requires_gate": [
         "docker"
@@ -102,7 +101,7 @@
         {
           "on": "H1a",
           "hard": true,
-          "why": "CI must run on the rebased PR #13 head; a run on the stale pre-#14 branch neither merges cleanly nor proves the shipped code."
+          "why": "PR #13 code must already be merged to main before a main container run proves the integrated pipeline."
         }
       ],
       "writes": [
@@ -110,8 +109,9 @@
       ],
       "undo": "wide",
       "size": "S",
-      "done_when": "On PR #13, unit, lint and container are all green: the container job pushes ghcr.io/adbarc92/fathomline:pr-13, runs `eval --episodes 1` to a schema-v1 result, the two smoke sweeps compare equal on the runner, and `check_loaded_pipeline.py` passes at its 0.01 frame-statistics tolerance on a CI runner for the first time; PR #13 is merged to main by the owner per D8.",
-      "verify": "gh pr checks 13 shows unit, lint and container passing; the container log shows the 'The loaded pipeline matches its pins' step green with check_loaded_pipeline.py at tolerance 0.01; gh pr view 13 --json state reports MERGED"
+      "done_when": "On a main push after G-GHCR grants write_package (or option B amends D7/D13), unit, lint and container are all green: the container job pushes ghcr.io/adbarc92/fathomline:main (printing the pushed manifest digest), runs `eval --episodes 1` to a schema-v1 result, the two smoke sweeps compare equal on the runner, and `check_loaded_pipeline.py` passes at its 0.01 frame-statistics tolerance on a CI runner for the first time.",
+      "verify": "gh run view <run-id> shows unit, lint and container passing on main, and the container log shows the pushed ghcr.io/adbarc92/fathomline@sha256:<digest> plus 'The loaded pipeline matches its pins' green with check_loaded_pipeline.py at tolerance 0.01",
+      "note": "PR #13 merged to main (907dc89) at 2026-12-16T17:37:33Z; main CI run 49861484834 still failed at Push to the GHCR cache behind G-GHCR. Container CI smoke on runner remains blocked on owner G-GHCR write_package grant (or option B)."
     },
     {
       "id": "H2",
@@ -127,7 +127,7 @@
         {
           "on": "H1b",
           "hard": true,
-          "why": "The CI-side smoke-set action hashes only exist once the container job runs green on a CI runner, which waits on PR #13's container CI."
+          "why": "The CI-side smoke-set action hashes only exist once the container job runs green on main (blocked on G-GHCR)."
         }
       ],
       "writes": [
@@ -136,7 +136,7 @@
       "undo": "cheap",
       "size": "M",
       "done_when": "docs/SPIKE-cross-host-d9b.md records the smoke seed set's per-episode action-trajectory hashes from the CI container (with its run.json host facts: CPU model, avx2/avx512f flags) and from a local x86_64 AVX2 host running the same image digest under the D9b pin (OMP_NUM_THREADS=2, ATEN_CPU_CAPABILITY=avx2), and states the outcome: the hashes are equal and the D9b cross-host claim is supported, or the first divergence is reported with both hosts' facts and no cross-host claim is made.",
-      "verify": "On the local AVX2 host: docker run --rm -v \"$PWD/runs:/app/runs\" ghcr.io/adbarc92/fathomline:sha-<main-sha> sweep --seed-set smoke --run-dir runs/local; compare_runs of runs/local against the CI run's result.json is quoted in the spike doc with both run.json host blocks; fresh-context review"
+      "verify": "On the local AVX2 host: docker run --rm -v \"$PWD/runs:/app/runs\" ghcr.io/adbarc92/fathomline@sha256:<digest> sweep --seed-set smoke --run-dir runs/local; compare_runs of runs/local against the CI run's result.json is quoted in the spike doc with both run.json host blocks; fresh-context review"
     },
     {
       "id": "H3a",
@@ -152,7 +152,7 @@
         {
           "on": "H1b",
           "hard": true,
-          "why": "The published result must come from CLI runs under fixture_monitors() and must be reproducible with `reproduce`; both land only when PR #13 merges."
+          "why": "PR #13 landed reproduce and monitors on main (907dc89); publishing depends on the green H1b main container proof and image tag."
         },
         {
           "on": "H2",
