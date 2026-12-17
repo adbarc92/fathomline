@@ -56,6 +56,8 @@ def load_lock(path: Path) -> dict[str, SeedSet]:
         document = tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise LockError(f"cannot read {path}: {exc.strerror}") from exc
+    except UnicodeDecodeError as exc:
+        raise LockError(f"{path}: not valid UTF-8: {exc}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise LockError(f"{path}: not valid TOML: {exc}") from exc
 

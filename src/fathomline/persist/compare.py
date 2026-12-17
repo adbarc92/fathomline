@@ -81,8 +81,12 @@ def first_divergence(expected: Sequence[Action], actual: Sequence[Action]) -> Di
         if _packed(left) != _packed(right):
             if len(left) != len(right):
                 return Divergence(step=step, max_abs_diff=None)
+            # Equal components differ by 0.0: inf - inf would be NaN and hide the real change.
             return Divergence(
-                step=step, max_abs_diff=max(abs(x - y) for x, y in zip(left, right, strict=True))
+                step=step,
+                max_abs_diff=max(
+                    0.0 if x == y else abs(x - y) for x, y in zip(left, right, strict=True)
+                ),
             )
     if len(expected) != len(actual):
         return Divergence(step=min(len(expected), len(actual)), max_abs_diff=None)

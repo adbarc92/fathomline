@@ -1,7 +1,7 @@
 ---
 stage: Build
-readiness: "Lanes 0, A, B, C, D, E, F, G merged (PRs #1–#12: D1a, D9b, D14a ruled; all four D10 monitors); PR #13 adds CLI D10 monitor wiring, Lane G follow-ups, and Lane H reproduce (live container/cross-host check awaits owner GHCR write_package permission); no result published yet"
-updated: "2026-12-15"
+readiness: "Lanes 0, A–H merged (PRs #1–#14, #16, #17); 9 gate/persist/report edge-case bugs fixed with 60-case regression suite; live container/cross-host check awaits owner GHCR write_package permission"
+updated: "2026-12-17"
 name: "Fathomline"
 base_branch: "main"
 test_cmd: "uv run pytest --cov=fathomline --cov-report=term-missing"
@@ -15,12 +15,7 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
 
 ## State summary
 
-**As of 2026-12-15, PRs #1–#12, #14 and #16 are merged on `main` (lanes 0, A, B, C, D, E, F and
-all four D10 runtime monitors of lane G, plus D1a/D9b/D10/D14a rulings, trimmed status and
-`work-graph.json`). PR #13 (`feat/g01-monitors-and-reproduce`) wires the D10 monitors into the
-CLI, closes the code-level Lane G follow-ups, and implements Lane H's `fathomline reproduce`.
-Its `container` job fails at the GHCR push (`denied: permission_denied: write_package`), an
-owner-side package permission. No result is published yet.** The plan and the rulings are in
+**As of 2026-12-17, PRs #1–#14, #16, #17, and the Codex-verified gate/persistence/report bugfix PR are on `main` (lanes 0, A–H including CLI D10 monitors and `fathomline reproduce`, plus 60-case edge-case regression suite and 9 fail-closed fixes). The CI `container` job awaits owner GHCR `write_package` permission (`denied: permission_denied: write_package`). No result is published yet.** The plan and the rulings are in
 [`ROADMAP.md`](ROADMAP.md).
 
 - **What exists on `main` (PRs #1–#12, #14, #16).**
@@ -40,22 +35,21 @@ owner-side package permission. No result is published yet.** The plan and the ru
     [`SPIKE-baseline.md`](SPIKE-baseline.md), [`SPIKE-n10-monitors.md`](SPIKE-n10-monitors.md)).
   - D14a (#12): first published result gated at **0.9**, a deliberate FAIL.
   - D9b (#1): bit-exact reproduction on any x86_64 AVX2 host under the image's pin.
-- **What PR #13 (`feat/g01-monitors-and-reproduce`) adds.**
-  - **CLI monitor wiring:** `eval`, `sweep` and `reproduce` attach `fixture_monitors()` via
-    `adapters.lerobot.load_monitors`; flagged runs surface `FLAGGED` and fail `gate`.
-  - **Lane G follow-ups:** `docs/monitor-checks/check_monitors.py` shares `frame_statistics`
-    (with `camera` parameter) with `adapter.py`; `FrameBand` refuses degenerate `low == high`.
-  - **Lane H `reproduce`:** `fathomline reproduce <run-dir-or-result-id>` enforces the D9b pin,
+  - Lane H (`reproduce`, #13): `fathomline reproduce <run-dir-or-result-id>` enforces the D9b pin,
     re-runs declared seeds, compares outcomes, action hashes (`first_divergence`), monitor flags
-    and `gate.json` (`--fake`, `--json`), exiting 0 on bit-exact match or 1 on mismatch.
+    and `gate.json` (`--fake`, `--json`), exiting 0 on bit-exact match or 1 on mismatch; CLI D10
+    monitors wired into `eval`, `sweep`, and `reproduce`.
+  - Fail-closed gate/persistence/report hardening: 60-case regression suite
+    (`tests/test_codex_edge_cases.py`) and fixes for duplicate-seed gate inflation, non-boolean
+    `success`, identical-infinity divergence `NaN`, offset-aware sweep UTC conversion, `max_steps`
+    bounds in `read_run`, `OverflowError` in `report/load.py`, and `UnicodeDecodeError` handling.
 
 **Next steps** — each points into [`ROADMAP.md`](ROADMAP.md)
 1. Owner: grant GHCR `write_package` permission on `ghcr.io/adbarc92/fathomline` so the CI
    `container` job goes green and runs `check_loaded_pipeline.py` (0.01 frame tolerance).
-2. Merge PR #13 (`feat/g01-monitors-and-reproduce`, D8).
-3. Verify the `n_action_steps=10` smoke set's action hash under the D9b pin on a second x86_64
+2. Verify the `n_action_steps=10` smoke set's action hash under the D9b pin on a second x86_64
    host (CI container) before any cross-host claim.
-4. Lane H / D14a: run the `full` sweep (50 seeds, threshold 0.9 deliberate FAIL), commit under
+3. Lane H / D14a: run the `full` sweep (50 seeds, threshold 0.9 deliberate FAIL), commit under
    `results/`, and verify `docker run … reproduce <result-id>` exits 0.
 
 **Known limitations**
@@ -65,6 +59,13 @@ owner-side package permission. No result is published yet.** The plan and the ru
 ---
 
 ## Session log
+
+### 2026-12-17 — Gate, persistence, and report edge-case hardening (9 bug fixes)
+
+- Added 60-case deterministic edge-case suite in `tests/test_codex_edge_cases.py` and fixed all
+  9 confirmed defects across `gates/command.py`, `core/schema.py`, `persist/compare.py`,
+  `persist/command.py`, `persist/rundir.py`, `persist/lock.py`, and `report/load.py`.
+- State delta: 507 tests passing with 100% line+branch coverage; `ruff` and `mypy` clean.
 
 ### 2026-12-15 — Status sync, trim, and work-graph (#14, #16); PR #13 rebased
 
@@ -81,10 +82,3 @@ owner-side package permission. No result is published yet.** The plan and the ru
   `check_monitors.py`; `FrameBand` refuses `low == high`) and implemented `fathomline reproduce`
   with D9b pin checks, `gate.json` verification, and fail-closed manifest validation.
 - State delta: Lane H `reproduce` and CLI monitor wiring built; awaiting owner GHCR permission.
-
-### 2026-10-28..12-04 — PRs #1–#12 merged; all four Lane G monitors on `main`
-
-- Merged Lane B with D9b pin (#1), Lane E spike (#2), D10/D14 rulings (#3), all four Lane G
-  monitors (#4, #5, #6, #8), D1a `n_action_steps=10` (#7), ROADMAP follow-ups (#9), baseline
-  evidence (#10, #11: 47/50 clean, 0/50 flagged), and D1a/D14a rulings (#12).
-- State delta: D9b, D1a, D10, D14a ruled; all four Lane G monitors merged.
