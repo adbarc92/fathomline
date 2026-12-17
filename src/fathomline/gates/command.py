@@ -76,4 +76,10 @@ def _load(path: Path) -> RunResult:
     document = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
         raise TypeError(f"expected a JSON object, got {type(document).__name__}")
-    return from_document(document)
+    result = from_document(document)
+    # One episode counted twice would inflate the gate's n.
+    seeds = [episode.seed for episode in result.episodes]
+    if len(set(seeds)) != len(seeds):
+        repeated = sorted({seed for seed in seeds if seeds.count(seed) > 1})
+        raise ValueError(f"repeated episode seeds {repeated}")
+    return result

@@ -78,6 +78,8 @@ def run(
         return EXIT_NOT_RUN
 
     started = now()
+    if started.tzinfo is not None:  # Naive times are taken as UTC already.
+        started = started.astimezone(UTC)
     run_dir: Path = args.run_dir or DEFAULT_RUNS / f"{declared.name}-{started:%Y%m%dT%H%M%SZ}"
     # Checked before the fixture loads, so a clash costs seconds, not a sweep.
     if run_dir.exists():

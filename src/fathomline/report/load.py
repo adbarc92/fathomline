@@ -80,6 +80,8 @@ def _read_object(path: Path) -> Mapping[str, Any]:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ReportError(f"cannot read {path}: {exc.strerror}") from exc
+    except UnicodeDecodeError as exc:
+        raise ReportError(f"{path}: not valid UTF-8: {exc}") from exc
     try:
         document = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -111,4 +113,7 @@ def _number(path: Path, document: Mapping[str, Any], name: str) -> float:
     value = document.get(name)
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ReportError(f"{path}: {name!r} must be a number, got {value!r}")
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError as exc:  # A JSON integer can exceed every float64.
+        raise ReportError(f"{path}: {name!r} is too large for a float") from exc

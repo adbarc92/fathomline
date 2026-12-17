@@ -131,6 +131,12 @@ def read_run(run_dir: Path) -> PersistedRun:
             f"{run_dir}: {RESULT_FILENAME} has max_steps={result.manifest.max_steps}, "
             "must be at least 1"
         )
+    overlong = [e.seed for e in result.episodes if e.steps > result.manifest.max_steps]
+    if overlong:
+        raise RunDirError(
+            f"{run_dir}: {RESULT_FILENAME} has episodes for seeds {overlong} "
+            f"longer than max_steps={result.manifest.max_steps}"
+        )
     ran = tuple(episode.seed for episode in result.episodes)
     if ran != result.manifest.seeds:
         raise RunDirError(
@@ -192,6 +198,8 @@ def _read_object(path: Path) -> Mapping[str, Any]:
         document = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise RunDirError(f"cannot read {path}: {exc.strerror}") from exc
+    except UnicodeDecodeError as exc:
+        raise RunDirError(f"{path}: not valid UTF-8: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise RunDirError(f"{path}: not valid JSON: {exc}") from exc
     if not isinstance(document, dict):

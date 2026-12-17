@@ -43,7 +43,7 @@ def from_document(document: Mapping[str, Any]) -> RunResult:
             EpisodeResult(
                 seed=episode["seed"],
                 steps=episode["steps"],
-                success=episode["success"],
+                success=_success(episode["success"]),
                 sum_reward=episode["sum_reward"],
                 max_reward=episode["max_reward"],
                 action_hash=episode["action_hash"],
@@ -52,3 +52,10 @@ def from_document(document: Mapping[str, Any]) -> RunResult:
             for episode in document["episodes"]
         ),
     )
+
+
+def _success(value: object) -> bool:
+    # `bool` is a subclass of `int` in Python; a JSON `1` is not a success.
+    if not isinstance(value, bool):
+        raise SchemaError(f"episode success must be a boolean, got {value!r}")
+    return value
