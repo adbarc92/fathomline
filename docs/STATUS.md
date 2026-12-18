@@ -44,7 +44,7 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
 1. Run `H2`: pull the pushed `ghcr.io/adbarc92/fathomline:main` digest on a local x86_64 AVX2 host under the D9b pin, compare smoke-set action hashes against CI, and record the outcome in `docs/SPIKE-cross-host-d9b.md`.
 2. Lane H / D14a (`H3a`): run the `full` sweep (50 seeds, threshold 0.9 deliberate FAIL), commit under
    `results/`, and verify `docker run … reproduce <result-id>` exits 0.
-3. On or after **2026-12-22** (30-day supply-chain age gate): upgrade `filelock` to `>=4.3.0` in `uv.lock` to clear 30 remaining Dependabot alerts.
+3. Owner decision pending on ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md) (Option A vs B); on or after **2026-12-22** (30-day supply-chain age gate), upgrade `filelock` to `>=4.3.0` in `uv.lock` to clear 30 of 80 open alerts (`80 -> 50`).
 
 **Known limitations**
 - Cross-host determinism under D9b still rests on one host until `H2` compares the CI container against a local x86_64 AVX2 host.
