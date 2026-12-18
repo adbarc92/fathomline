@@ -1,6 +1,6 @@
 ---
 stage: Build
-readiness: "Lanes 0, A–H merged (PRs #1–#19); G-GHCR write_package granted; H1b container CI proof ready"
+readiness: "Lanes 0, A–H merged (PRs #1–#21); H1b main container CI + GHCR push green; H2 cross-host D9b check ready"
 updated: "2026-12-18"
 name: "Fathomline"
 base_branch: "main"
@@ -15,7 +15,7 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
 
 ## State summary
 
-**As of 2026-12-18, PRs #1–#19 are on `main` (lanes 0, A–H including CLI D10 monitors and `fathomline reproduce`, 60-case edge-case regression suite with 9 fail-closed fixes in #18, and `G-GHCR` marked `done` in #19 after owner granted `write_package` on `ghcr.io/adbarc92/fathomline` and triggered main CI rerun `49861484834`). `H1b` (container CI proof on `main`) is now ready. No result is published yet.** The plan and the rulings are in
+**As of 2026-12-18, PRs #1–#21 are on `main`, and `H1b` is green: main push CI run `50388635706` passed `unit`, `lint`, and `container` (9m15s), pushing `ghcr.io/adbarc92/fathomline@sha256:33270fbaf4727c6bfa3a369fd37eae2abb97b69c257bbf9ff65f0fe35dfc30d5`, passing `eval --episodes 1`, smoke sweep equality, and `check_loaded_pipeline.py` at 0.01 frame tolerance. `H2` (local x86_64 AVX2 cross-host D9b check) is now ready. No result is published yet.** The plan and the rulings are in
 [`ROADMAP.md`](ROADMAP.md).
 
 - **What exists on `main` (PRs #1–#12, #14, #16).**
@@ -45,24 +45,24 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
     bounds in `read_run`, `OverflowError` in `report/load.py`, and `UnicodeDecodeError` handling.
 
 **Next steps** — each points into [`ROADMAP.md`](ROADMAP.md)
-1. Confirm `H1b` main CI `container` job green (`ghcr.io/adbarc92/fathomline:main` pushed, `eval --episodes 1`, smoke sweep equality, and `check_loaded_pipeline.py` at 0.01 frame tolerance).
-2. Verify the `n_action_steps=10` smoke set's action hash under the D9b pin on a second x86_64
-   host (CI container) before any cross-host claim (`H2`).
-3. Lane H / D14a (`H3a`): run the `full` sweep (50 seeds, threshold 0.9 deliberate FAIL), commit under
+1. Run `H2`: pull the pushed `ghcr.io/adbarc92/fathomline:main` digest on a local x86_64 AVX2 host under the D9b pin, compare smoke-set action hashes against CI, and record the outcome in `docs/SPIKE-cross-host-d9b.md`.
+2. Lane H / D14a (`H3a`): run the `full` sweep (50 seeds, threshold 0.9 deliberate FAIL), commit under
    `results/`, and verify `docker run … reproduce <result-id>` exits 0.
+3. On or after **2026-12-22** (30-day supply-chain age gate): upgrade `filelock` to `>=4.3.0` in `uv.lock` to clear 30 remaining Dependabot alerts.
 
 **Known limitations**
-- Cross-host determinism under D9b still rests on one host until the CI container runs under the pin (`H1b`/`H2`).
-- `check_loaded_pipeline.py`'s 0.01 frame-statistics tolerance awaits confirmed green `H1b` container CI run.
+- Cross-host determinism under D9b still rests on one host until `H2` compares the CI container against a local x86_64 AVX2 host.
+- Dependency hygiene (`uv.lock`, Linux-only offline `--extra lerobot`; core `dependencies = []`): PR #21 upgraded `hydra-core` (`1.3.8`) and `opentelemetry-*` (`1.45.2`/`0.66b2`), reducing Dependabot alerts `82 -> 80`. Remaining 80 alerts are external constraints: 30 on `filelock < 4.3.0` (age-gated until `2026-12-22`) and 50 on `Pillow`/`setuptools`/`transformers`/`datasets`/`fsspec`/`torch` hard-capped by D1/D2-pinned `lerobot==0.6.1`.
 
 ---
 
 ## Session log
 
-### 2026-12-18 — K8 work-graph sync (`#19`) & STATUS refresh
+### 2026-12-18 — `H1b` green on `main`, Dependabot `uv.lock` upgrades (`#21`), & work-graph sync (`#19`–`#20`)
 
-- Merged `#19` (`2cb16eb`): marked `G-GHCR` `done` in `docs/work-graph.json` (`write_package` granted on `ghcr.io/adbarc92/fathomline`, rerun `49861484834 --failed` triggered 2026-12-17) and re-rendered `docs/work-graph.md`, unblocking `H1b`.
-- Synced `docs/STATUS.md` through PR #19; 507 unit tests passing at 100.00% coverage, `ruff` and `mypy` clean.
+- Merged `#19` (`2cb16eb`, `G-GHCR` `done`), `#20` (`820bf30`, `STATUS.md`), and `#21` (`05842f3`, `hydra-core 1.3.8` + `opentelemetry 1.45.2` in `uv.lock`, Dependabot `82 -> 80`, 3/3 PR CI green including `container` in 12m29s).
+- Verified `H1b` green on `main` push CI run `50388635706` (`ghcr.io/adbarc92/fathomline@sha256:33270fbaf4727c6bfa3a369fd37eae2abb97b69c257bbf9ff65f0fe35dfc30d5`, `eval --episodes 1` `steps=151/success=True`, smoke sweeps equal, `check_loaded_pipeline.py` 5/5 ok); marked `H1b` `done` in `docs/work-graph.json`, unblocking `H2`.
+- State delta: 507 unit tests passing at 100.00% coverage, `ruff` and `mypy` clean; stale PR #13 worktree pruned.
 
 ### 2026-12-17 — Gate, persistence, and report edge-case hardening (9 bug fixes, `#18`)
 

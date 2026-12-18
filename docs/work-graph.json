@@ -87,7 +87,7 @@
       "id": "H1b",
       "kind": "task",
       "title": "Container CI green on main push after G-GHCR grant",
-      "status": "todo",
+      "status": "done",
       "exec_class": "computer-only",
       "requires_gate": [
         "docker"
@@ -112,7 +112,7 @@
       "size": "S",
       "done_when": "On a main push after G-GHCR grants write_package (or option B amends D7/D13), unit, lint and container are all green: the container job pushes ghcr.io/adbarc92/fathomline:main (printing the pushed manifest digest), runs `eval --episodes 1` to a schema-v1 result, the two smoke sweeps compare equal on the runner, and `check_loaded_pipeline.py` passes at its 0.01 frame-statistics tolerance on a CI runner for the first time.",
       "verify": "gh run view <run-id> shows unit, lint and container passing on main, and the container log shows the pushed ghcr.io/adbarc92/fathomline@sha256:<digest> plus 'The loaded pipeline matches its pins' green with check_loaded_pipeline.py at tolerance 0.01",
-      "note": "PR #13 merged to main (907dc89) at 2026-12-16T17:37:33Z; main CI run 49861484834 still failed at Push to the GHCR cache behind G-GHCR. Container CI smoke on runner remains blocked on owner G-GHCR write_package grant (or option B)."
+      "note": "Verified green 2026-12-18 on main push CI run 50388635706 (820bf30): unit (10s), lint (13s), and container (9m15s, job 155460316605) all passed; pushed ghcr.io/adbarc92/fathomline@sha256:33270fbaf4727c6bfa3a369fd37eae2abb97b69c257bbf9ff65f0fe35dfc30d5; eval --episodes 1 passed (seed 1000, steps 151, success True, max_reward 1.0); smoke sweeps equal; check_loaded_pipeline.py 5/5 ok at 0.01 frame tolerance."
     },
     {
       "id": "H2",

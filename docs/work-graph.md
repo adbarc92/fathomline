@@ -6,7 +6,7 @@
 
 | Node | Title | Done when | Undo | Writes |
 |---|---|---|---|---|
-| **H1b** | Container CI green on main push after G-GHCR grant | On a main push after G-GHCR grants write_package (or option B amends D7/D13), unit, lint and container are all green: the container job pushes ghcr.io/adbarc92/fathomline:main (printing the pushed manifest digest), runs `eval --episodes 1` to a schema-v1 result, the two smoke sweeps compare equal on the runner, and `check_loaded_pipeline.py` passes at its 0.01 frame-statistics tolerance on a CI runner for the first time. | wide | .github/workflows/ci.yml |
+| **H2** | D9b cross-host check: CI container vs local x86_64 AVX2 action hash | docs/SPIKE-cross-host-d9b.md records the smoke seed set's per-episode action-trajectory hashes from the CI container (with its run.json host facts: CPU model, avx2/avx512f flags) and from a local x86_64 AVX2 host running the same image digest under the D9b pin (OMP_NUM_THREADS=2, ATEN_CPU_CAPABILITY=avx2), and states the outcome: the hashes are equal and the D9b cross-host claim is supported, or the first divergence is reported with both hosts' facts and no cross-host claim is made. | cheap | docs/SPIKE-cross-host-d9b.md |
 
 ## Owner queue
 
@@ -16,15 +16,14 @@ _Nothing waiting on the owner._
 
 Earliest start along hard deps. Nodes in one wave may run in parallel unless listed under conflicts.
 
-- Wave 1: H1b
-- Wave 2: H2
-- Wave 3: H3a
-- Wave 4: G-G01, H4
-- Wave 5: H3b
+- Wave 1: H2
+- Wave 2: H3a
+- Wave 3: G-G01, H4
+- Wave 4: H3b
 
 ## Critical path
 
-H1b → H2 → H3a → G-G01 → H3b (weight 6; S=1, M=2, L=3)
+H2 → H3a → G-G01 → H3b (weight 5; S=1, M=2, L=3)
 
 ## Parallel conflicts
 
@@ -34,16 +33,12 @@ _None._
 
 ```mermaid
 flowchart LR
-  H1b["H1b: Container CI green on main push after G-GHCR grant"]:::ready
-  H2["H2: D9b cross-host check: CI container vs local x86_64 AVX2 action hash"]:::blocked
+  H2["H2: D9b cross-host check: CI container vs local x86_64 AVX2 action hash"]:::ready
   H3a["H3a: Publish the first monitored result (0.9 deliberate FAIL) and the README proving table"]:::blocked
   G_G01{{"G-G01: Approve the G0.1 tag and the v0.1.0 image"}}:::blocked
   H3b["H3b: Tag G0.1, publish the v0.1.0 image and the GitHub release"]:::blocked
   H4["H4: Nightly full published sweep workflow"]:::blocked
-  G_GHCR{{"G-GHCR: Owner grants GHCR write_package to the repo's Actions"}}:::done
-  H1a["H1a: Rebase PR #35;13 (CLI monitor wiring, Lane G follow-ups, reproduce) over #35;14"]:::done
-  G_GHCR --> H1b
-  H1a --> H1b
+  H1b["H1b: Container CI green on main push after G-GHCR grant"]:::done
   H1b --> H2
   H1b --> H3a
   H2 --> H3a
@@ -77,7 +72,7 @@ Solid arrow = hard dep (blocks). Dashed = soft dep (preferred order). Hexagon = 
 
 ### H1b — Container CI green on main push after G-GHCR grant
 
-- **Kind / status:** task · ready · size S
+- **Kind / status:** task · done · size S
 - **Source:** docs/ROADMAP.md#lane-h
 - **Depends on:**
   - G-GHCR (hard): The container job pushes to GHCR before its smoke steps and fails with permission_denied: write_package until the owner grants the package permission (or option B amends D7/D13).
@@ -89,7 +84,7 @@ Solid arrow = hard dep (blocks). Dashed = soft dep (preferred order). Hexagon = 
 
 ### H2 — D9b cross-host check: CI container vs local x86_64 AVX2 action hash
 
-- **Kind / status:** task · blocked · size M
+- **Kind / status:** task · ready · size M
 - **Source:** docs/ROADMAP.md#D9b
 - **Depends on:**
   - H1b (hard): The CI-side smoke-set action hashes only exist once the container job runs green on main (blocked on G-GHCR).
