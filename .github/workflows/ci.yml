@@ -60,10 +60,11 @@ jobs:
 
   container:
     runs-on: ubuntu-24.04
-    # A healthy job takes 5-6 min from cache and under 9 min cold (build 133 s, push
-    # 195 s, eval 185-236 s). 25 is ~3x the cold run, so a simulator or EGL hang
-    # fails in 25 minutes instead of holding a runner for the default 6 hours.
-    timeout-minutes: 25
+    # A healthy job takes 5-9 min on AVX-512/fast runners, or ~28 min on slower AVX2
+    # runners (e.g. AMD EPYC 7763: ~8.5 min per episode x 3 episodes under the AVX2
+    # pin). 45 minutes leaves headroom for slow runners while still catching an EGL
+    # or simulator hang well below the default 6-hour limit.
+    timeout-minutes: 45
     permissions:
       contents: read
       # The GHCR image cache (D7, D13). Fork PRs get a read-only token and skip the
