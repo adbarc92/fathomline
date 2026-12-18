@@ -72,10 +72,15 @@ ENV HF_HUB_OFFLINE=1
 # The determinism pin (D9b). The action hash depends on torch's intra-op thread
 # count and on the instruction set its kernels dispatch to, so both are fixed:
 # the claim is bit-exact reproduction on any x86_64 host with AVX2, under these.
-# `sweep` checks torch actually runs under them (`fathomline.persist.PINNED_TORCH`)
-# and refuses to run otherwise. Set after the warm layer so it stays cached.
+# `ONEDNN_MAX_CPU_ISA=AVX2` clamps oneDNN alongside `ATEN_CPU_CAPABILITY=avx2`;
+# without it, PyTorch's CPU FlashAttention queries oneDNN's ISA (`>= avx512_core`)
+# on Intel Xeon AMX/AVX-512 runners and calls `at::vec::pack_vnni2`, which fails
+# when ATen is clamped to AVX2. `sweep` checks `fathomline.persist.PINNED_TORCH`
+# (torch threads + ATen capability) and refuses to run off it; `run.json` records
+# `ONEDNN_MAX_CPU_ISA` in `threading_env`. Set after the warm layer so it stays cached.
 ENV OMP_NUM_THREADS=2 \
-    ATEN_CPU_CAPABILITY=avx2
+    ATEN_CPU_CAPABILITY=avx2 \
+    ONEDNN_MAX_CPU_ISA=AVX2
 
 COPY src ./src
 # The declared seed sets `sweep` runs. The working directory is /app, so its default
