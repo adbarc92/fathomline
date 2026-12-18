@@ -1,6 +1,6 @@
 ---
 stage: Build
-readiness: "Lanes 0, A–H merged (PRs #1–#23); Node 24 CI SHAs green; H1b green; H2 ready"
+readiness: "Lanes 0, A–H merged (PRs #1–#25); Node 24 CI + ONEDNN_MAX_CPU_ISA=AVX2 green on AMX Xeon; H2 ready"
 updated: "2026-12-18"
 name: "Fathomline"
 base_branch: "main"
@@ -15,7 +15,7 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
 
 ## State summary
 
-**As of 2026-12-18, PRs #1–#23 are on `main`. `H1b` is green (`50388635706`, `ghcr.io/adbarc92/fathomline@sha256:33270fbaf4727c6bfa3a369fd37eae2abb97b69c257bbf9ff65f0fe35dfc30d5`, 0.01 frame tolerance). PR #23 (`a8d18c3`) pinned CI actions to Node 24 SHAs (zero annotations) and added proposed ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md). `H2` is ready. No result is published yet.** Plan and rulings: [`ROADMAP.md`](ROADMAP.md).
+**As of 2026-12-18, PRs #1–#25 are on `main`. `H1b` is green (`50388635706`, `ghcr.io/adbarc92/fathomline@sha256:33270fbaf4727c6bfa3a369fd37eae2abb97b69c257bbf9ff65f0fe35dfc30d5`, 0.01 frame tolerance). PR #23 (`a8d18c3`) pinned CI actions to Node 24 SHAs (0 annotations) and added proposed ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md). PR #25 (`f99204b`) clamped `ONEDNN_MAX_CPU_ISA=AVX2` (fixing `pack_vnni2` on `Intel Xeon 6975P-C` AMX runners, `50406734241` 3/3 green in 18m11s), hardened checkouts (`persist-credentials: false`), added `.github/dependabot.yml`, and raised `container` timeout to 45m. `H2` is ready. No result is published yet.** Plan and rulings: [`ROADMAP.md`](ROADMAP.md).
 
 - **What exists on `main` (PRs #1–#12, #14, #16).**
   - Lanes 0, A, C, D, F: protocols, owned step loop with action-trajectory hash, provenance,
@@ -54,7 +54,12 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
 
 ## Session log
 
-### 2026-12-18 — CI Node 24 SHAs & proposed `lerobot==0.6.1` ADR (`#23`)
+### 2026-12-18 — `ONEDNN_MAX_CPU_ISA=AVX2` fix & CI hardening (`#25`)
+
+- Merged `#25` (`f99204b`): added `ONEDNN_MAX_CPU_ISA=AVX2` in `Dockerfile` + comment-stripped pin assertion in `tests/test_persist.py`, `persist-credentials: false` across all CI checkouts, weekly grouped `.github/dependabot.yml` (`github-actions`, 7d cooldown), and `container` `timeout-minutes: 45`.
+- Verified 3/3 green on `Intel(R) Xeon(R) 6975P-C` (`amx_tile: yes`, run `50406734241`, 18m11s, `eval` `steps=141/success=True`, smoke equal, `check_loaded_pipeline.py` ok); 507 unit tests at 100.00% coverage.
+
+### 2026-12-18 — CI Node 24 SHAs & proposed `lerobot==0.6.1` ADR (`#23`, `#24`)
 
 - Merged `#23` (`a8d18c3`): pinned `checkout` `v7.0.1`, `setup-uv` `v10.4.2`, and `login-action` `v4.8.0` to Node 24 SHAs (`50399080602` 3/3 green, `container` 7m50s, 0 annotations); added proposed ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md).
 - `uv.lock` untouched (`filelock==4.3.0` age-gated until `2026-12-22T02:15:02Z`). 507 tests, 100% coverage, `ruff`/`mypy` clean.
@@ -63,8 +68,3 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
 
 - Merged `#19` (`G-GHCR` done), `#20` (`STATUS.md`), and `#21` (`hydra-core 1.3.8`, `opentelemetry 1.45.2`; alerts `82 -> 80`).
 - `H1b` green on `main` (`50388635706`, `eval` `steps=151/success=True`, smoke equal, `check_loaded_pipeline.py` 5/5 ok); marked `done` in `docs/work-graph.json`.
-
-### 2026-12-17 — Edge-case hardening (9 bug fixes, `#18`)
-
-- Added 60-case suite in `tests/test_codex_edge_cases.py` and fixed 9 defects across `gates/`, `core/`, `persist/`, and `report/`.
-- 507 tests passing, 100% line+branch coverage; `ruff` and `mypy` clean.
