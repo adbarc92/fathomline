@@ -34,7 +34,7 @@
       "id": "G-GHCR",
       "kind": "gate",
       "title": "Owner grants GHCR write_package to the repo's Actions",
-      "status": "todo",
+      "status": "done",
       "exec_class": "computer-only",
       "requires_gate": [
         "web-ui"
@@ -54,7 +54,8 @@
         },
         "default": "A",
         "blast_radius": "repo"
-      }
+      },
+      "note": "Cleared 2026-12-18 (desk/fathomline-ghcr-release.json done 2026-12-17): Owner granted write_package on ghcr.io/adbarc92/fathomline and triggered gh run rerun 49861484834 --failed."
     },
     {
       "id": "H1a",

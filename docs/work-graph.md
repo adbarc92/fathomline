@@ -4,26 +4,27 @@
 
 ## Ready now
 
-_No agent-ready tasks._
+| Node | Title | Done when | Undo | Writes |
+|---|---|---|---|---|
+| **H1b** | Container CI green on main push after G-GHCR grant | On a main push after G-GHCR grants write_package (or option B amends D7/D13), unit, lint and container are all green: the container job pushes ghcr.io/adbarc92/fathomline:main (printing the pushed manifest digest), runs `eval --episodes 1` to a schema-v1 result, the two smoke sweeps compare equal on the runner, and `check_loaded_pipeline.py` passes at its 0.01 frame-statistics tolerance on a CI runner for the first time. | wide | .github/workflows/ci.yml |
 
 ## Owner queue
 
-- **G-GHCR** (gate) Owner grants GHCR write_package to the repo's Actions — Grant write_package to adbarc92/fathomline Actions on ghcr.io/adbarc92/fathomline so main container CI succeeds?
+_Nothing waiting on the owner._
 
 ## Waves
 
 Earliest start along hard deps. Nodes in one wave may run in parallel unless listed under conflicts.
 
-- Wave 1: G-GHCR
-- Wave 2: H1b
-- Wave 3: H2
-- Wave 4: H3a
-- Wave 5: G-G01, H4
-- Wave 6: H3b
+- Wave 1: H1b
+- Wave 2: H2
+- Wave 3: H3a
+- Wave 4: G-G01, H4
+- Wave 5: H3b
 
 ## Critical path
 
-G-GHCR → H1b → H2 → H3a → G-G01 → H3b (weight 6; S=1, M=2, L=3)
+H1b → H2 → H3a → G-G01 → H3b (weight 6; S=1, M=2, L=3)
 
 ## Parallel conflicts
 
@@ -33,13 +34,13 @@ _None._
 
 ```mermaid
 flowchart LR
-  G_GHCR{{"G-GHCR: Owner grants GHCR write_package to the repo's Actions"}}:::ready
-  H1b["H1b: Container CI green on main push after G-GHCR grant"]:::blocked
+  H1b["H1b: Container CI green on main push after G-GHCR grant"]:::ready
   H2["H2: D9b cross-host check: CI container vs local x86_64 AVX2 action hash"]:::blocked
   H3a["H3a: Publish the first monitored result (0.9 deliberate FAIL) and the README proving table"]:::blocked
   G_G01{{"G-G01: Approve the G0.1 tag and the v0.1.0 image"}}:::blocked
   H3b["H3b: Tag G0.1, publish the v0.1.0 image and the GitHub release"]:::blocked
   H4["H4: Nightly full published sweep workflow"]:::blocked
+  G_GHCR{{"G-GHCR: Owner grants GHCR write_package to the repo's Actions"}}:::done
   H1a["H1a: Rebase PR #35;13 (CLI monitor wiring, Lane G follow-ups, reproduce) over #35;14"]:::done
   G_GHCR --> H1b
   H1a --> H1b
@@ -61,7 +62,7 @@ Solid arrow = hard dep (blocks). Dashed = soft dep (preferred order). Hexagon = 
 
 ### G-GHCR — Owner grants GHCR write_package to the repo's Actions
 
-- **Kind / status:** gate · ready
+- **Kind / status:** gate · done
 - **Source:** docs/ROADMAP.md#D13
 - **Open:** Grant write_package to adbarc92/fathomline Actions on ghcr.io/adbarc92/fathomline so main container CI succeeds?
 
@@ -76,7 +77,7 @@ Solid arrow = hard dep (blocks). Dashed = soft dep (preferred order). Hexagon = 
 
 ### H1b — Container CI green on main push after G-GHCR grant
 
-- **Kind / status:** task · blocked · size S
+- **Kind / status:** task · ready · size S
 - **Source:** docs/ROADMAP.md#lane-h
 - **Depends on:**
   - G-GHCR (hard): The container job pushes to GHCR before its smoke steps and fails with permission_denied: write_package until the owner grants the package permission (or option B amends D7/D13).
