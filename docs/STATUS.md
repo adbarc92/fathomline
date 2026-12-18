@@ -1,6 +1,6 @@
 ---
 stage: Build
-readiness: "Lanes 0, A–H merged (PRs #1–#21); H1b main container CI + GHCR push green; H2 cross-host D9b check ready"
+readiness: "Lanes 0, A–H merged (PRs #1–#23); Node 24 CI SHAs green; H1b green; H2 ready"
 updated: "2026-12-18"
 name: "Fathomline"
 base_branch: "main"
@@ -15,8 +15,7 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
 
 ## State summary
 
-**As of 2026-12-18, PRs #1–#21 are on `main`, and `H1b` is green: main push CI run `50388635706` passed `unit`, `lint`, and `container` (9m15s), pushing `ghcr.io/adbarc92/fathomline@sha256:33270fbaf4727c6bfa3a369fd37eae2abb97b69c257bbf9ff65f0fe35dfc30d5`, passing `eval --episodes 1`, smoke sweep equality, and `check_loaded_pipeline.py` at 0.01 frame tolerance. `H2` (local x86_64 AVX2 cross-host D9b check) is now ready. No result is published yet.** The plan and the rulings are in
-[`ROADMAP.md`](ROADMAP.md).
+**As of 2026-12-18, PRs #1–#23 are on `main`. `H1b` is green (`50388635706`, `ghcr.io/adbarc92/fathomline@sha256:33270fbaf4727c6bfa3a369fd37eae2abb97b69c257bbf9ff65f0fe35dfc30d5`, 0.01 frame tolerance). PR #23 (`a8d18c3`) pinned CI actions to Node 24 SHAs (zero annotations) and added proposed ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md). `H2` is ready. No result is published yet.** Plan and rulings: [`ROADMAP.md`](ROADMAP.md).
 
 - **What exists on `main` (PRs #1–#12, #14, #16).**
   - Lanes 0, A, C, D, F: protocols, owned step loop with action-trajectory hash, provenance,
@@ -39,41 +38,33 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
     re-runs declared seeds, compares outcomes, action hashes (`first_divergence`), monitor flags
     and `gate.json` (`--fake`, `--json`), exiting 0 on bit-exact match or 1 on mismatch; CLI D10
     monitors wired into `eval`, `sweep`, and `reproduce`.
-  - Fail-closed gate/persistence/report hardening: 60-case regression suite
-    (`tests/test_codex_edge_cases.py`) and fixes for duplicate-seed gate inflation, non-boolean
-    `success`, identical-infinity divergence `NaN`, offset-aware sweep UTC conversion, `max_steps`
-    bounds in `read_run`, `OverflowError` in `report/load.py`, and `UnicodeDecodeError` handling.
+  - Hardening (`#18`): 60-case suite (`tests/test_codex_edge_cases.py`) and 9 fail-closed gate/persist/report fixes.
 
 **Next steps** — each points into [`ROADMAP.md`](ROADMAP.md)
 1. Run `H2`: pull the pushed `ghcr.io/adbarc92/fathomline:main` digest on a local x86_64 AVX2 host under the D9b pin, compare smoke-set action hashes against CI, and record the outcome in `docs/SPIKE-cross-host-d9b.md`.
 2. Lane H / D14a (`H3a`): run the `full` sweep (50 seeds, threshold 0.9 deliberate FAIL), commit under
    `results/`, and verify `docker run … reproduce <result-id>` exits 0.
-3. On or after **2026-12-22** (30-day supply-chain age gate): upgrade `filelock` to `>=4.3.0` in `uv.lock` to clear 30 remaining Dependabot alerts.
+3. Owner decision pending on ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md) (Option A vs B); on or after **2026-12-22** (30-day supply-chain age gate), upgrade `filelock` to `>=4.3.0` in `uv.lock` to clear 30 of 80 open alerts (`80 -> 50`).
 
 **Known limitations**
 - Cross-host determinism under D9b still rests on one host until `H2` compares the CI container against a local x86_64 AVX2 host.
-- Dependency hygiene (`uv.lock`, Linux-only offline `--extra lerobot`; core `dependencies = []`): PR #21 upgraded `hydra-core` (`1.3.8`) and `opentelemetry-*` (`1.45.2`/`0.66b2`), reducing Dependabot alerts `82 -> 80`. Remaining 80 alerts are external constraints: 30 on `filelock < 4.3.0` (age-gated until `2026-12-22`) and 50 on `Pillow`/`setuptools`/`transformers`/`datasets`/`fsspec`/`torch` hard-capped by D1/D2-pinned `lerobot==0.6.1`.
+- Dependency hygiene (`uv.lock`, Linux-only `--extra lerobot`; core `dependencies = []`): 80 open alerts remain after `#21`. See proposed ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md): 30 `filelock < 4.3.0` (age-gated until `2026-12-22T02:15:02Z`), 50 capped by D1/D2-pinned `lerobot==0.6.1` (`datasets==4.8.5` for `fsspec`).
 
 ---
 
 ## Session log
 
-### 2026-12-18 — `H1b` green on `main`, Dependabot `uv.lock` upgrades (`#21`), & work-graph sync (`#19`–`#20`)
+### 2026-12-18 — CI Node 24 SHAs & proposed `lerobot==0.6.1` ADR (`#23`)
 
-- Merged `#19` (`2cb16eb`, `G-GHCR` `done`), `#20` (`820bf30`, `STATUS.md`), and `#21` (`05842f3`, `hydra-core 1.3.8` + `opentelemetry 1.45.2` in `uv.lock`, Dependabot `82 -> 80`, 3/3 PR CI green including `container` in 12m29s).
-- Verified `H1b` green on `main` push CI run `50388635706` (`ghcr.io/adbarc92/fathomline@sha256:33270fbaf4727c6bfa3a369fd37eae2abb97b69c257bbf9ff65f0fe35dfc30d5`, `eval --episodes 1` `steps=151/success=True`, smoke sweeps equal, `check_loaded_pipeline.py` 5/5 ok); marked `H1b` `done` in `docs/work-graph.json`, unblocking `H2`.
-- State delta: 507 unit tests passing at 100.00% coverage, `ruff` and `mypy` clean; stale PR #13 worktree pruned.
+- Merged `#23` (`a8d18c3`): pinned `checkout` `v7.0.1`, `setup-uv` `v10.4.2`, and `login-action` `v4.8.0` to Node 24 SHAs (`50399080602` 3/3 green, `container` 7m50s, 0 annotations); added proposed ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md).
+- `uv.lock` untouched (`filelock==4.3.0` age-gated until `2026-12-22T02:15:02Z`). 507 tests, 100% coverage, `ruff`/`mypy` clean.
 
-### 2026-12-17 — Gate, persistence, and report edge-case hardening (9 bug fixes, `#18`)
+### 2026-12-18 — `H1b` green, Dependabot `uv.lock` (`#21`), & graph sync (`#19`–`#20`)
 
-- Added 60-case deterministic edge-case suite in `tests/test_codex_edge_cases.py` and fixed all
-  9 confirmed defects across `gates/command.py`, `core/schema.py`, `persist/compare.py`,
-  `persist/command.py`, `persist/rundir.py`, `persist/lock.py`, and `report/load.py`.
-- State delta: 507 tests passing with 100% line+branch coverage; `ruff` and `mypy` clean.
+- Merged `#19` (`G-GHCR` done), `#20` (`STATUS.md`), and `#21` (`hydra-core 1.3.8`, `opentelemetry 1.45.2`; alerts `82 -> 80`).
+- `H1b` green on `main` (`50388635706`, `eval` `steps=151/success=True`, smoke equal, `check_loaded_pipeline.py` 5/5 ok); marked `done` in `docs/work-graph.json`.
 
-### 2026-12-15 — Status sync, trim, and work-graph (#14, #16); PR #13 rebased
+### 2026-12-17 — Edge-case hardening (9 bug fixes, `#18`)
 
-- Reconciled with `main`: archived the 2026-10-28 snapshot verbatim as
-  [`Status-2026-12-15.md`](Status-2026-12-15.md) (#14), added `docs/work-graph.json` (#16), and
-  rebased PR #13 onto `main`.
-- State delta: `docs/STATUS.md` stays under 6 KB and matches `main` + PR #13.
+- Added 60-case suite in `tests/test_codex_edge_cases.py` and fixed 9 defects across `gates/`, `core/`, `persist/`, and `report/`.
+- 507 tests passing, 100% line+branch coverage; `ruff` and `mypy` clean.
