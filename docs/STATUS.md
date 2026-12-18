@@ -1,7 +1,7 @@
 ---
 stage: Build
-readiness: "Lanes 0, A–H merged (PRs #1–#14, #16, #17); 9 gate/persist/report edge-case bugs fixed with 60-case regression suite; live container/cross-host check awaits owner GHCR write_package permission"
-updated: "2026-12-17"
+readiness: "Lanes 0, A–H merged (PRs #1–#19); G-GHCR write_package granted; H1b container CI proof ready"
+updated: "2026-12-18"
 name: "Fathomline"
 base_branch: "main"
 test_cmd: "uv run pytest --cov=fathomline --cov-report=term-missing"
@@ -15,7 +15,7 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
 
 ## State summary
 
-**As of 2026-12-17, PRs #1–#14, #16, #17, and the Codex-verified gate/persistence/report bugfix PR are on `main` (lanes 0, A–H including CLI D10 monitors and `fathomline reproduce`, plus 60-case edge-case regression suite and 9 fail-closed fixes). The CI `container` job awaits owner GHCR `write_package` permission (`denied: permission_denied: write_package`). No result is published yet.** The plan and the rulings are in
+**As of 2026-12-18, PRs #1–#19 are on `main` (lanes 0, A–H including CLI D10 monitors and `fathomline reproduce`, 60-case edge-case regression suite with 9 fail-closed fixes in #18, and `G-GHCR` marked `done` in #19 after owner granted `write_package` on `ghcr.io/adbarc92/fathomline` and triggered main CI rerun `49861484834`). `H1b` (container CI proof on `main`) is now ready. No result is published yet.** The plan and the rulings are in
 [`ROADMAP.md`](ROADMAP.md).
 
 - **What exists on `main` (PRs #1–#12, #14, #16).**
@@ -45,22 +45,26 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
     bounds in `read_run`, `OverflowError` in `report/load.py`, and `UnicodeDecodeError` handling.
 
 **Next steps** — each points into [`ROADMAP.md`](ROADMAP.md)
-1. Owner: grant GHCR `write_package` permission on `ghcr.io/adbarc92/fathomline` so the CI
-   `container` job goes green and runs `check_loaded_pipeline.py` (0.01 frame tolerance).
+1. Confirm `H1b` main CI `container` job green (`ghcr.io/adbarc92/fathomline:main` pushed, `eval --episodes 1`, smoke sweep equality, and `check_loaded_pipeline.py` at 0.01 frame tolerance).
 2. Verify the `n_action_steps=10` smoke set's action hash under the D9b pin on a second x86_64
-   host (CI container) before any cross-host claim.
-3. Lane H / D14a: run the `full` sweep (50 seeds, threshold 0.9 deliberate FAIL), commit under
+   host (CI container) before any cross-host claim (`H2`).
+3. Lane H / D14a (`H3a`): run the `full` sweep (50 seeds, threshold 0.9 deliberate FAIL), commit under
    `results/`, and verify `docker run … reproduce <result-id>` exits 0.
 
 **Known limitations**
-- Cross-host determinism under D9b still rests on one host until the CI container runs under the pin.
-- `check_loaded_pipeline.py`'s 0.01 frame-statistics tolerance has not yet run on CI (blocked on GHCR push).
+- Cross-host determinism under D9b still rests on one host until the CI container runs under the pin (`H1b`/`H2`).
+- `check_loaded_pipeline.py`'s 0.01 frame-statistics tolerance awaits confirmed green `H1b` container CI run.
 
 ---
 
 ## Session log
 
-### 2026-12-17 — Gate, persistence, and report edge-case hardening (9 bug fixes)
+### 2026-12-18 — K8 work-graph sync (`#19`) & STATUS refresh
+
+- Merged `#19` (`2cb16eb`): marked `G-GHCR` `done` in `docs/work-graph.json` (`write_package` granted on `ghcr.io/adbarc92/fathomline`, rerun `49861484834 --failed` triggered 2026-12-17) and re-rendered `docs/work-graph.md`, unblocking `H1b`.
+- Synced `docs/STATUS.md` through PR #19; 507 unit tests passing at 100.00% coverage, `ruff` and `mypy` clean.
+
+### 2026-12-17 — Gate, persistence, and report edge-case hardening (9 bug fixes, `#18`)
 
 - Added 60-case deterministic edge-case suite in `tests/test_codex_edge_cases.py` and fixed all
   9 confirmed defects across `gates/command.py`, `core/schema.py`, `persist/compare.py`,
@@ -73,12 +77,3 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
   [`Status-2026-12-15.md`](Status-2026-12-15.md) (#14), added `docs/work-graph.json` (#16), and
   rebased PR #13 onto `main`.
 - State delta: `docs/STATUS.md` stays under 6 KB and matches `main` + PR #13.
-
-### 2026-12-13 — G0.1 launch readiness: CLI monitors, Lane G follow-ups, `reproduce` (PR #13)
-
-- Wired `fixture_monitors()` into `eval`, `sweep`, and `reproduce` via `adapters.lerobot.load_monitors`;
-  added TDD tests proving flagged CLI runs surface `FLAGGED` and fail `gate`.
-- Closed code-level Lane G follow-ups (`frame_statistics` camera parameter shared with
-  `check_monitors.py`; `FrameBand` refuses `low == high`) and implemented `fathomline reproduce`
-  with D9b pin checks, `gate.json` verification, and fail-closed manifest validation.
-- State delta: Lane H `reproduce` and CLI monitor wiring built; awaiting owner GHCR permission.
