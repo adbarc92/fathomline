@@ -356,10 +356,15 @@ def test_a_run_that_never_imported_torch_has_nothing_to_pin() -> None:
 
 
 def test_the_image_sets_the_pin_the_harness_checks() -> None:
-    dockerfile = (REPO / "Dockerfile").read_text(encoding="utf-8")
-    threads, capability = PINNED_TORCH["num_threads"], str(PINNED_TORCH["cpu_capability"]).lower()
+    dockerfile = "\n".join(
+        line
+        for line in (REPO / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    threads, isa = PINNED_TORCH["num_threads"], str(PINNED_TORCH["cpu_capability"])
     assert re.search(rf"\bOMP_NUM_THREADS={threads}\b", dockerfile)
-    assert re.search(rf"\bATEN_CPU_CAPABILITY={capability}\b", dockerfile)
+    assert re.search(rf"\bATEN_CPU_CAPABILITY={isa.lower()}\b", dockerfile)
+    assert re.search(rf"\bONEDNN_MAX_CPU_ISA={isa}\b", dockerfile)
 
 
 # --- The run directory ---------------------------------------------------------
