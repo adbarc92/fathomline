@@ -2,7 +2,7 @@
   "repo": "fathomline",
   "roadmap": "docs/ROADMAP.md",
   "built_from": "e190587",
-  "updated": "2026-12-16",
+  "updated": "2026-12-19",
   "constraints": [
     {
       "id": "K1",
@@ -137,7 +137,8 @@
       "undo": "cheap",
       "size": "M",
       "done_when": "docs/SPIKE-cross-host-d9b.md records the smoke seed set's per-episode action-trajectory hashes from the CI container (with its run.json host facts: CPU model, avx2/avx512f flags) and from a local x86_64 AVX2 host running the same image digest under the D9b pin (OMP_NUM_THREADS=2, ATEN_CPU_CAPABILITY=avx2), and states the outcome: the hashes are equal and the D9b cross-host claim is supported, or the first divergence is reported with both hosts' facts and no cross-host claim is made.",
-      "verify": "On the local AVX2 host: docker run --rm -v \"$PWD/runs:/app/runs\" ghcr.io/adbarc92/fathomline@sha256:<digest> sweep --seed-set smoke --run-dir runs/local; compare_runs of runs/local against the CI run's result.json is quoted in the spike doc with both run.json host blocks; fresh-context review"
+      "verify": "On the local AVX2 host: docker run --rm -v \"$PWD/runs:/app/runs\" ghcr.io/adbarc92/fathomline@sha256:<digest> sweep --seed-set smoke --run-dir runs/local; compare_runs of runs/local against the CI run's result.json is quoted in the spike doc with both run.json host blocks; fresh-context review",
+      "note": "In progress 2026-12-19 (docs/SPIKE-cross-host-d9b.md; proposed ADR 0002): broad cross-vendor D9b claim disproved on identical OCI digest sha256:2f5a1e4079beb1caddf7a96989e7163ac10b3280bb6bab899c5bed45be04f415 across CI AWS Intel Xeon 6975P-C (50406734241, action_hash 96a9d22b..., frame0 brightness 102.176224) vs CI Azure AMD EPYC 9V74 (50410302272, action_hash 2c0e6bd6..., frame0 brightness 102.177429) (both steps=141, success=true). Local WSL2 AMD Ryzen 7 5800X local build of ad23d0a (sha256:a742a012...) matched CI Azure AMD bit-for-bit (compare_runs()==(), action_hash 2c0e6bd6...). H2 remains open until ghcr.io/adbarc92/fathomline is made public (anonymous pull returned unauthorized) so the local smoke sweep runs against exact digest sha256:2f5a1e40...."
     },
     {
       "id": "H3a",
@@ -168,7 +169,8 @@
       "undo": "wide",
       "size": "M",
       "done_when": "results/<result-id>/ holds the first published result: a monitored `sweep` over the published seed set in the pinned image, gated at threshold 0.9 per D14a, which FAILs deliberately (Clopper-Pearson lower bound below 0.9), with the result stating the threshold was set knowing that outcome; README.md has a proving-command table with one command per claim; `docker run … reproduce <result-id>` exits 0 and reports MATCH against the committed result.json (the G0.1-early target row).",
-      "verify": "docker run --rm ghcr.io/adbarc92/fathomline:main reproduce <result-id> exits 0 with MATCH; fathomline gate on the committed run reports FAIL at 0.9 with no monitor flags; every README proving command is run once and its output matches the table; CI green on main"
+      "verify": "docker run --rm ghcr.io/adbarc92/fathomline:main reproduce <result-id> exits 0 with MATCH; fathomline gate on the committed run reports FAIL at 0.9 with no monitor flags; every README proving command is run once and its output matches the table; CI green on main",
+      "note": "Blocked on H2 exact-digest local pull (needs public GHCR visibility on ghcr.io/adbarc92/fathomline) and owner D9c ruling (proposed ADR 0002) after H2 found Intel vs AMD divergence on identical digest sha256:2f5a1e40...; local 50-seed sweep is ~5.9h sequential on Ryzen 7 5800X."
     },
     {
       "id": "G-G01",
