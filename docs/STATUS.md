@@ -1,7 +1,7 @@
 ---
 stage: Build
-readiness: "Lanes 0, A–H merged (PRs #1–#25); Node 24 CI + ONEDNN_MAX_CPU_ISA=AVX2 green on AMX Xeon; H2 ready"
-updated: "2026-12-18"
+readiness: "PRs #1–#26 on main; H2 spike recorded (CI Intel↔AMD diverges on same digest; local AMD matched CI AMD); H2 open pending public GHCR pull + D9c"
+updated: "2026-12-19"
 name: "Fathomline"
 base_branch: "main"
 test_cmd: "uv run pytest --cov=fathomline --cov-report=term-missing"
@@ -15,56 +15,43 @@ and the 2026-10-25..28 session logs are frozen in [`Status-2026-12-15.md`](Statu
 
 ## State summary
 
-**As of 2026-12-18, PRs #1–#25 are on `main`. `H1b` is green (`50388635706`, `ghcr.io/adbarc92/fathomline@sha256:33270fbaf4727c6bfa3a369fd37eae2abb97b69c257bbf9ff65f0fe35dfc30d5`, 0.01 frame tolerance). PR #23 (`a8d18c3`) pinned CI actions to Node 24 SHAs (0 annotations) and added proposed ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md). PR #25 (`f99204b`) clamped `ONEDNN_MAX_CPU_ISA=AVX2` (fixing `pack_vnni2` on `Intel Xeon 6975P-C` AMX runners, `50406734241` 3/3 green in 18m11s), hardened checkouts (`persist-credentials: false`), added `.github/dependabot.yml`, and raised `container` timeout to 45m. `H2` is ready. No result is published yet.** Plan and rulings: [`ROADMAP.md`](ROADMAP.md).
+**As of 2026-12-19, PRs #1–#26 are on `main`, `H1b` is green (`50410302272`, `ghcr.io/adbarc92/fathomline@sha256:2f5a1e4079beb1caddf7a96989e7163ac10b3280bb6bab899c5bed45be04f415`), and the `H2` spike is recorded ([`SPIKE-cross-host-d9b.md`](SPIKE-cross-host-d9b.md)).** On seed 1000, cross-vendor reproduction diverged on the exact same OCI digest `sha256:2f5a1e40...`: CI AWS `Intel(R) Xeon(R) 6975P-C` (`50406734241`) vs CI Azure `AMD EPYC 9V74` (`50410302272`) gave `96a9d22b...` vs `2c0e6bd6...` (both `steps=141`, `success=True`, `flags=[]`), with earliest observed divergence in frame-0 image statistics under Mesa `llvmpipe` (`brightness 102.176224` vs `102.177429`). A local WSL2 `AMD Ryzen 7 5800X` build of `ad23d0a` (`sha256:a742a012...`) matched CI Azure AMD bit-for-bit (`compare_runs() == ()`), but `H2` stays open in `docs/work-graph.json` until `ghcr.io/adbarc92/fathomline` is made public (anonymous pull returned `unauthorized`) to run the exact GHCR digest locally. Proposed ADR [`0002`](decisions/0002-d9c-cross-vendor-determinism-scope.md) offers D9c options before `H3a`/`H4`. No result is published yet. Plan and rulings: [`ROADMAP.md`](ROADMAP.md).
 
-- **What exists on `main` (PRs #1–#12, #14, #16).**
-  - Lanes 0, A, C, D, F: protocols, owned step loop with action-trajectory hash, provenance,
-    result schema v1; LeRobot adapter and image (SmolVLA on LIBERO `libero_object` task 0,
-    offline); Clopper-Pearson gate; JSON → Markdown report; monitor framework (flagged runs never
-    pass).
-  - Lane B (#1): `sweep --seed-set NAME` over [`tests.lock`](../tests.lock), persisted run
-    directories ([`run-directory.md`](run-directory.md)) read by `report` and `gate` without
-    re-run, and D9b pin (`OMP_NUM_THREADS=2`, `ATEN_CPU_CAPABILITY=avx2`; `sweep` exits 2 off pin).
-  - Lane E (#2): 290 envelope episodes over 9 conditions ([`SPIKE-envelope.md`](SPIKE-envelope.md)).
-  - Lane G ([`MONITORS.md`](MONITORS.md)): provenance (#6), action bound ±1.1 (#4), observation
-    shift (#8), instruction set (#5); condition 5 holds by construction.
+- **What exists on `main` (PRs #1–#26).**
+  - Lanes 0, A–G + Lane H `reproduce` (#13) + hardening (#18): protocols, owned step loop,
+    action hash, provenance, schema v1, LeRobot image (`ONEDNN_MAX_CPU_ISA=AVX2` #25),
+    Clopper-Pearson gate, JSON → Markdown report, D10 monitors, Node 24 CI (#23).
 - **Rulings in force.**
-  - D1a (#7): fixture replans every 10 actions (`n_action_steps=10`). Clean baseline **47/50**
-    (94%, 95% Clopper-Pearson lower bound 0.835; #10, #11:
-    [`SPIKE-baseline.md`](SPIKE-baseline.md), [`SPIKE-n10-monitors.md`](SPIKE-n10-monitors.md)).
-  - D14a (#12): first published result gated at **0.9**, a deliberate FAIL.
-  - D9b (#1): bit-exact reproduction on any x86_64 AVX2 host under the image's pin.
-  - Lane H (`reproduce`, #13): `fathomline reproduce <run-dir-or-result-id>` enforces the D9b pin,
-    re-runs declared seeds, compares outcomes, action hashes (`first_divergence`), monitor flags
-    and `gate.json` (`--fake`, `--json`), exiting 0 on bit-exact match or 1 on mismatch; CLI D10
-    monitors wired into `eval`, `sweep`, and `reproduce`.
-  - Hardening (`#18`): 60-case suite (`tests/test_codex_edge_cases.py`) and 9 fail-closed gate/persist/report fixes.
+  - D1a (#7): `n_action_steps=10`; clean baseline **47/50** (94%, 95% CP lower bound 0.835; [`SPIKE-baseline.md`](SPIKE-baseline.md), [`SPIKE-n10-monitors.md`](SPIKE-n10-monitors.md)).
+  - D14a (#12): first published result gated at **0.9** (deliberate FAIL).
+  - D9b (#1): bit-exact x86_64 AVX2 pin — **challenged by `H2`** (Intel↔AMD diverges at frame 0; proposed D9c in ADR [`0002`](decisions/0002-d9c-cross-vendor-determinism-scope.md)).
 
 **Next steps** — each points into [`ROADMAP.md`](ROADMAP.md)
-1. Run `H2`: pull the pushed `ghcr.io/adbarc92/fathomline:main` digest on a local x86_64 AVX2 host under the D9b pin, compare smoke-set action hashes against CI, and record the outcome in `docs/SPIKE-cross-host-d9b.md`.
-2. Lane H / D14a (`H3a`): run the `full` sweep (50 seeds, threshold 0.9 deliberate FAIL), commit under
-   `results/`, and verify `docker run … reproduce <result-id>` exits 0.
-3. Owner decision pending on ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md) (Option A vs B); on or after **2026-12-22** (30-day supply-chain age gate), upgrade `filelock` to `>=4.3.0` in `uv.lock` to clear 30 of 80 open alerts (`80 -> 50`).
+1. **Owner ruling (D9c, ADR [`0002`](decisions/0002-d9c-cross-vendor-determinism-scope.md)):** choose Option A (narrow bit-exact `action_hash` to same CPU vendor; cross-vendor outcome/gate parity for `H4` on GitHub's mixed Intel/AMD runners) vs Option B (spike vendor-neutral renderer/BLAS pins before `H3a`).
+2. **Owner GHCR visibility:** flip `ghcr.io/adbarc92/fathomline` package from private to public (anonymous pull currently returns `unauthorized`), unblocking `H2`'s exact-digest local pull and clean-host `H3a`/`H3b` verification.
+3. **Lane H / D14a (`H3a` → `H4` → `G-G01`):** after D9c ruling, run the 50-seed `full` sweep (threshold 0.9 deliberate FAIL), commit under `results/` + update `README.md` proving table, then add `.github/workflows/nightly.yml` (`H4`).
+4. **Owner decision on ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md)** (Option A vs B); on or after **2026-12-22**, bump `filelock >= 4.3.0` in `uv.lock` (`80 -> 50` alerts).
 
 **Known limitations**
-- Cross-host determinism under D9b still rests on one host until `H2` compares the CI container against a local x86_64 AVX2 host.
-- Dependency hygiene (`uv.lock`, Linux-only `--extra lerobot`; core `dependencies = []`): 80 open alerts remain after `#21`. See proposed ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md): 30 `filelock < 4.3.0` (age-gated until `2026-12-22T02:15:02Z`), 50 capped by D1/D2-pinned `lerobot==0.6.1` (`datasets==4.8.5` for `fsspec`).
+- Cross-vendor x86_64 determinism does not hold under the current D9b pin: Intel Xeon 6975P-C vs AMD EPYC 9V74 diverge at Mesa `llvmpipe` frame 0 (`SPIKE-cross-host-d9b.md`); bit-exact match was observed on seed 1000 across the tested AMD hosts (Ryzen 7 5800X ↔ EPYC 9V74).
+- `ghcr.io/adbarc92/fathomline` is currently private (`unauthorized` on anonymous `docker pull`).
+- Dependency hygiene (`uv.lock`, Linux-only `--extra lerobot`; core `dependencies = []`): 80 open alerts remain (30 `filelock < 4.3.0` age-gated until `2026-12-22T02:15:02Z`, 50 capped by `lerobot==0.6.1`; ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md)).
 
 ---
 
 ## Session log
 
-### 2026-12-18 — `ONEDNN_MAX_CPU_ISA=AVX2` fix & CI hardening (`#25`)
+### 2026-12-19 — `H2` cross-host D9b check & proposed D9c ADR
+
+- Recorded `H2` spike ([`SPIKE-cross-host-d9b.md`](SPIKE-cross-host-d9b.md)): identical GHCR digest `sha256:2f5a1e40...` diverged across CI AWS `Intel Xeon 6975P-C` (`50406734241`, `96a9d22b...`, frame0 `102.176224`) vs CI Azure `AMD EPYC 9V74` (`50410302272`, `2c0e6bd6...`, frame0 `102.177429`); local WSL2 `AMD Ryzen 7 5800X` build of `ad23d0a` matched CI Azure AMD bit-for-bit (`compare_runs() == ()`).
+- Added proposed ADR [`0002`](decisions/0002-d9c-cross-vendor-determinism-scope.md) (D9c options); kept `H2` open in `docs/work-graph.json` pending public GHCR visibility for exact-digest local pull. 507 tests, 100.00% coverage, `ruff`/`mypy` clean.
+
+### 2026-12-18 — `ONEDNN_MAX_CPU_ISA=AVX2` fix & CI hardening (`#25`, `#26`)
 
 - Merged `#25` (`f99204b`): added `ONEDNN_MAX_CPU_ISA=AVX2` in `Dockerfile` + comment-stripped pin assertion in `tests/test_persist.py`, `persist-credentials: false` across all CI checkouts, weekly grouped `.github/dependabot.yml` (`github-actions`, 7d cooldown), and `container` `timeout-minutes: 45`.
-- Verified 3/3 green on `Intel(R) Xeon(R) 6975P-C` (`amx_tile: yes`, run `50406734241`, 18m11s, `eval` `steps=141/success=True`, smoke equal, `check_loaded_pipeline.py` ok); 507 unit tests at 100.00% coverage.
+- Verified 3/3 green on `Intel(R) Xeon(R) 6975P-C` (`50406734241`, 18m11s) and `AMD EPYC 9V74` (`50410302272`, 23m40s); 507 unit tests at 100.00% coverage.
 
 ### 2026-12-18 — CI Node 24 SHAs & proposed `lerobot==0.6.1` ADR (`#23`, `#24`)
 
 - Merged `#23` (`a8d18c3`): pinned `checkout` `v7.0.1`, `setup-uv` `v10.4.2`, and `login-action` `v4.8.0` to Node 24 SHAs (`50399080602` 3/3 green, `container` 7m50s, 0 annotations); added proposed ADR [`0001`](decisions/0001-lerobot-061-dependency-constraints.md).
 - `uv.lock` untouched (`filelock==4.3.0` age-gated until `2026-12-22T02:15:02Z`). 507 tests, 100% coverage, `ruff`/`mypy` clean.
-
-### 2026-12-18 — `H1b` green, Dependabot `uv.lock` (`#21`), & graph sync (`#19`–`#20`)
-
-- Merged `#19` (`G-GHCR` done), `#20` (`STATUS.md`), and `#21` (`hydra-core 1.3.8`, `opentelemetry 1.45.2`; alerts `82 -> 80`).
-- `H1b` green on `main` (`50388635706`, `eval` `steps=151/success=True`, smoke equal, `check_loaded_pipeline.py` 5/5 ok); marked `done` in `docs/work-graph.json`.
