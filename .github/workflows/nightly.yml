@@ -1,0 +1,227 @@
+# Fathomline nightly full published sweep (Lane H4, D7, D9b/D9c).
+#
+# Re-runs the declared `full` seed set inside the published GHCR image under the
+# D9b pin (OMP_NUM_THREADS=2, ATEN_CPU_CAPABILITY=avx2, ONEDNN_MAX_CPU_ISA=AVX2)
+# with `fixture_monitors()` attached (wired by `fathomline sweep`). Fails if the
+# run differs from the committed `results/<result-id>/` entry (`compare_runs`) or
+# if any episode is flagged (`flagged_episodes`).
+#
+# Until H3a commits the first `results/<result-id>/result.json`, automatic runs
+# emit a clear notice and skip cleanly instead of burning runner hours or falsely
+# claiming a verification pass. An explicit `workflow_dispatch` `result_id` that
+# does not exist always fails closed.
+#
+# `.github/workflows/ci.yml` is intentionally untouched.
+
+name: Nightly Sweep
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      result_id:
+        description: "Directory name under results/ to compare against (blank = single/latest)"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  nightly-sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ghcr.io/adbarc92/fathomline
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve committed published result (H3a)
+        id: resolve
+        env:
+          REQUESTED_RESULT_ID: ${{ inputs.result_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          output_path = Path(os.environ["GITHUB_OUTPUT"])
+          requested = os.environ.get("REQUESTED_RESULT_ID", "").strip()
+          results_root = Path("results")
+
+          def emit(should_run: bool, result_id: str = "") -> None:
+              with output_path.open("a", encoding="utf-8") as fh:
+                  fh.write(f"run={'true' if should_run else 'false'}\n")
+                  fh.write(f"result_id={result_id}\n")
+
+          def validate_result_id(value: str) -> Path:
+              if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value) or ".." in value:
+                  print(f"::error::Invalid result_id: {value!r}", file=sys.stderr)
+                  raise SystemExit(1)
+              if not results_root.is_dir() or results_root.is_symlink():
+                  print("::error::results/ must be a non-symlink directory", file=sys.stderr)
+                  raise SystemExit(1)
+              root_resolved = results_root.resolve(strict=True)
+              entry_dir = results_root / value
+              if entry_dir.is_symlink():
+                  print(f"::error::Refusing symlinked result directory: {value!r}", file=sys.stderr)
+                  raise SystemExit(1)
+              candidate = entry_dir / "result.json"
+              if candidate.is_symlink():
+                  print(f"::error::Refusing symlinked result.json: {value!r}", file=sys.stderr)
+                  raise SystemExit(1)
+              if not candidate.is_file():
+                  print(f"::error::Missing committed result: {candidate}", file=sys.stderr)
+                  raise SystemExit(1)
+              if not candidate.resolve(strict=True).is_relative_to(root_resolved):
+                  print(f"::error::Result escapes results/: {value!r}", file=sys.stderr)
+                  raise SystemExit(1)
+              return candidate
+
+          if requested:
+              validate_result_id(requested)
+              emit(True, requested)
+              raise SystemExit(0)
+
+          candidates = (
+              sorted(
+                  p.parent.name
+                  for p in results_root.glob("*/result.json")
+                  if p.is_file() or p.is_symlink()
+              )
+              if results_root.is_dir()
+              else []
+          )
+          if not candidates:
+              print(
+                  "::notice::No committed results/<result-id>/result.json found yet "
+                  "(awaiting H3a); skipping nightly full published sweep."
+              )
+              emit(False)
+              raise SystemExit(0)
+
+          selected = candidates[-1]
+          validate_result_id(selected)
+          print(f"Resolved published result: results/{selected}")
+          emit(True, selected)
+          PY
+
+      - name: Runner CPU
+        if: steps.resolve.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          lscpu | grep -E '^(Vendor ID|Model name|CPU\(s\)):'
+          for flag in avx2 avx512f amx_tile; do
+            echo "$flag: $(grep -qw "$flag" /proc/cpuinfo && echo yes || echo no)"
+          done
+
+      - name: Free disk
+        if: steps.resolve.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.resolve.outputs.run == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull image and verify D9b determinism pin
+        if: steps.resolve.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE:main"
+          ENV_JSON="$(docker image inspect --format '{{json .Config.Env}}' "$IMAGE:main")"
+          export ENV_JSON
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          env_list = json.loads(os.environ["ENV_JSON"])
+          env_map = dict(item.split("=", 1) for item in env_list if "=" in item)
+          expected = {
+              "OMP_NUM_THREADS": "2",
+              "ATEN_CPU_CAPABILITY": "avx2",
+              "ONEDNN_MAX_CPU_ISA": "AVX2",
+          }
+          missing = {k: (env_map.get(k), v) for k, v in expected.items() if env_map.get(k) != v}
+          if missing:
+              print(f"::error::Image missing D9b pin env vars: {missing}", file=sys.stderr)
+              raise SystemExit(1)
+          print("Verified D9b pin env vars:", expected)
+          PY
+
+      - name: Run full published sweep under fixture_monitors() and compare against results/
+        if: steps.resolve.outputs.run == 'true'
+        env:
+          RESULT_ID: ${{ steps.resolve.outputs.result_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p runs
+          docker run --rm --network none -v "$PWD/runs:/app/runs" "$IMAGE:main" \
+            sweep --seed-set full --run-dir runs/nightly
+          docker run --rm -i --network none \
+            -e "RESULT_ID=$RESULT_ID" \
+            -v "$PWD/runs:/app/runs:ro" \
+            -v "$PWD/results:/app/results:ro" \
+            --entrypoint python "$IMAGE:main" - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          from fathomline.monitors import flagged_episodes
+          from fathomline.persist import compare_runs, first_divergence, read_run
+
+          result_id = os.environ["RESULT_ID"]
+          expected = read_run(Path("results", result_id))
+          actual = read_run(Path("runs", "nightly"))
+
+          print(f"expected host: {expected.record.host.cpu_model} ({expected.record.host.machine})")
+          print(f"actual host:   {actual.record.host.cpu_model} ({actual.record.host.machine})")
+
+          differences = compare_runs(expected.result, actual.result)
+          flagged = flagged_episodes(actual.result)
+
+          if differences:
+              print("::error::Nightly sweep differs from committed result:")
+              for diff in differences:
+                  print(f"  - {diff}")
+              if expected.result.manifest.seeds == actual.result.manifest.seeds:
+                  for seed, a, b in zip(
+                      expected.result.manifest.seeds,
+                      expected.trajectories,
+                      actual.trajectories,
+                      strict=True,
+                  ):
+                      if (divergence := first_divergence(a, b)) is not None:
+                          print(f"  - seed {seed}: first divergence at {divergence}")
+
+          if flagged:
+              print(f"::error::Nightly sweep raised monitor flags on {len(flagged)} episode(s):")
+              for ep in flagged:
+                  print(f"  - seed {ep.seed}: {ep.flags}")
+
+          if differences or flagged:
+              raise SystemExit(1)
+          print(f"MATCH: runs/nightly matched results/{result_id} with zero flags")
+          PY

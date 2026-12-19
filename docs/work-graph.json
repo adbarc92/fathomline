@@ -250,7 +250,8 @@
       "undo": "wide",
       "size": "S",
       "done_when": ".github/workflows/nightly.yml runs the full published sweep in the GHCR image under the D9b pin on a nightly cron and on push to main per D7 (plus workflow_dispatch), with fixture_monitors() attached, and fails if the run differs from the committed results/ entry (compare_runs) or is flagged; ci.yml is not modified; the PR is open with CI green.",
-      "verify": "actionlint .github/workflows/nightly.yml is clean; PR CI green, including the container job that K2 triggers; fresh-context review"
+      "verify": "actionlint .github/workflows/nightly.yml is clean; PR CI green, including the container job that K2 triggers; fresh-context review",
+      "note": "2026-12-19 (pending merge): .github/workflows/nightly.yml and frozen contract tests tests/test_nightly_workflow.py implemented ahead of H3a; ci.yml not modified. Until H3a commits results/<result-id>/result.json, runs without a result_id skip cleanly with ::notice:: (no verification) and an invalid or missing workflow_dispatch result_id fails closed. Stays todo: hard dep H3a is todo and no live full-sweep run has matched a committed results/ entry; bit-exact compare_runs may also need D9c (ADR 0002) for mixed Intel/AMD runners."
     }
   ]
 }

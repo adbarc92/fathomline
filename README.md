@@ -10,8 +10,11 @@ than reporting that it does.
 > say so and exit **3**. `sweep` runs a seed set declared in [`tests.lock`](tests.lock) and persists
 > a run directory ([format](docs/run-directory.md)); `gate` and `report` work on persisted results;
 > `reproduce` re-runs a persisted run directory and verifies bit-exact reproduction.
-> No real result is published yet (live container and cross-host verification await GHCR package
-> write permission). Current state: [`docs/STATUS.md`](docs/STATUS.md).
+> No real result is published yet (exact-digest local pull awaits public GHCR visibility on
+> `ghcr.io/adbarc92/fathomline`, and cross-vendor reproduction scope awaits owner ruling D9c).
+> Current state: [`docs/STATUS.md`](docs/STATUS.md).
+> The nightly full published sweep ([`.github/workflows/nightly.yml`](.github/workflows/nightly.yml))
+> activates once the first result is committed under `results/`; until then it skips and proves nothing.
 
 **Every claim below has a command that proves it.** A claim without one does not belong in this
 file — that rule is the point of the project, so it applies to the project's own README first.
