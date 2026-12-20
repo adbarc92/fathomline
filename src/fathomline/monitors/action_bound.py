@@ -12,6 +12,7 @@ which value hold for the D1 fixture is `fathomline.monitors.envelope`'s to say.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Sequence
 
 from fathomline.core.types import Flag, StepRecord
@@ -36,11 +37,12 @@ class ActionBound:
         if negative:
             # Python would read -1 as "the last dimension", silently.
             raise ValueError(f"dimensions must be non-negative, got {negative}")
-        repeated = sorted({dim for dim in dims if list(dims).count(dim) > 1})
+        repeated = sorted(dim for dim, count in Counter(dims).items() if count > 1)
         if repeated:
             raise ValueError(f"dimensions must be unique; repeated: {repeated}")
         self._limit = limit
         self._dims = tuple(dims)
+        self._highest = max(self._dims)
         self._name = name
 
     @property
@@ -49,16 +51,17 @@ class ActionBound:
 
     def on_step(self, record: StepRecord) -> Sequence[Flag]:
         action = record.action
-        highest = max(self._dims)
-        if len(action) <= highest:
+        if len(action) <= self._highest:
             # Skipping what is missing would report "inside" for an unchecked step.
             raise ValueError(
-                f"monitor {self._name!r} checks action dimension {highest}, "
+                f"monitor {self._name!r} checks action dimension {self._highest}, "
                 f"but step {record.index} has an action of length {len(action)}"
             )
-        outside = [(dim, action[dim]) for dim in self._dims if not abs(action[dim]) <= self._limit]
-        if not outside:
-            return []
+        limit = self._limit
+        # Clean steps are the common case: check them without building a list.
+        if all(abs(action[dim]) <= limit for dim in self._dims):
+            return ()
+        outside = [(dim, action[dim]) for dim in self._dims if not abs(action[dim]) <= limit]
         values = ", ".join(f"dim {dim} = {value!r}" for dim, value in outside)
         return [
             Flag(

@@ -19,6 +19,7 @@ is no result to read as unflagged.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 
 from fathomline.core.protocols import Monitor
@@ -38,10 +39,10 @@ class MonitorSuite:
             # would read exactly like a run that was looked at and was clean.
             raise ValueError("a MonitorSuite needs at least one monitor")
         names = [monitor.name for monitor in monitors]
-        duplicates = sorted({name for name in names if names.count(name) > 1})
+        duplicates = sorted(name for name, count in Counter(names).items() if count > 1)
         if duplicates:
             raise ValueError(f"monitor names must be unique; repeated: {', '.join(duplicates)}")
-        self._monitors = tuple(monitors)
+        self._named = tuple(zip(monitors, names, strict=True))
         self._name = f"suite[{','.join(names)}]"
 
     @property
@@ -49,20 +50,24 @@ class MonitorSuite:
         return self._name
 
     def on_step(self, record: StepRecord) -> Sequence[Flag]:
-        flags: list[Flag] = []
-        for monitor in self._monitors:
+        # Allocated on the first flag only: almost every step is clean.
+        flags: list[Flag] | None = None
+        index = record.index
+        for monitor, name in self._named:
             for flag in monitor.on_step(record):
-                if flag.monitor != monitor.name:
+                if flag.monitor != name:
                     raise MonitorContractError(
-                        f"monitor {monitor.name!r} returned a flag attributed to {flag.monitor!r}"
+                        f"monitor {name!r} returned a flag attributed to {flag.monitor!r}"
                     )
-                if flag.step != record.index:
+                if flag.step != index:
                     raise MonitorContractError(
-                        f"monitor {monitor.name!r} returned a flag for step {flag.step} "
-                        f"while shown step {record.index}"
+                        f"monitor {name!r} returned a flag for step {flag.step} "
+                        f"while shown step {index}"
                     )
+                if flags is None:
+                    flags = []
                 flags.append(flag)
-        return flags
+        return () if flags is None else flags
 
 
 def is_flagged(result: RunResult | EpisodeResult) -> bool:

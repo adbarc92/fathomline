@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 from fathomline.core.schema import from_document
@@ -80,6 +81,6 @@ def _load(path: Path) -> RunResult:
     # One episode counted twice would inflate the gate's n.
     seeds = [episode.seed for episode in result.episodes]
     if len(set(seeds)) != len(seeds):
-        repeated = sorted({seed for seed in seeds if seeds.count(seed) > 1})
+        repeated = sorted(seed for seed, count in Counter(seeds).items() if count > 1)
         raise ValueError(f"repeated episode seeds {repeated}")
     return result

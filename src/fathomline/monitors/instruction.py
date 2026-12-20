@@ -50,9 +50,9 @@ class InstructionSet:
         instructions = _instructions(record.observation[self._key])
         if not instructions:
             raise ValueError(f"step {record.index} carries no instruction under {self._key!r}")
+        if all(text in self._declared for text in instructions):
+            return ()
         outside = [text for text in instructions if text not in self._declared]
-        if not outside:
-            return []
         listed = ", ".join(repr(text) for text in outside)
         return [
             Flag(

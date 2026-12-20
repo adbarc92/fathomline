@@ -13,9 +13,10 @@ actions keep theirs, and the action hash covers them.
 
 from __future__ import annotations
 
+import functools
 import math
 import struct
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from fathomline.core.types import Action, RunResult
@@ -54,14 +55,20 @@ def compare_runs(expected: RunResult, actual: RunResult) -> tuple[str, ...]:
 
 def _same(left: object, right: object) -> bool:
     if isinstance(left, float) and isinstance(right, float):
-        if math.isnan(left) and math.isnan(right):
-            return True
-        return struct.pack("<d", left) == struct.pack("<d", right)
+        if left == right:
+            # Equal floats have equal bits, except 0.0 and -0.0.
+            return left != 0.0 or math.copysign(1.0, left) == math.copysign(1.0, right)
+        return math.isnan(left) and math.isnan(right)
     return left == right
 
 
+@functools.cache
+def _packer(length: int) -> Callable[..., bytes]:
+    return struct.Struct(f"<{length}d").pack
+
+
 def _packed(action: Action) -> bytes:
-    return struct.pack(f"<{len(action)}d", *action)
+    return _packer(len(action))(*action)
 
 
 @dataclass(frozen=True, slots=True)

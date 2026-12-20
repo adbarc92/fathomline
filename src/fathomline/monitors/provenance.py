@@ -41,6 +41,8 @@ class Provenance:
 
     def on_step(self, record: StepRecord) -> Sequence[Flag]:
         loaded = self._probe()
+        if loaded == self._declared:
+            return ()
         problems: list[str] = []
         for component in sorted(self._declared.keys() | loaded.keys()):
             declared, actual = self._declared.get(component), loaded.get(component)
@@ -50,8 +52,7 @@ class Provenance:
                 problems.append(f"{component} not declared (loaded {actual[:12]})")
             elif actual != declared:
                 problems.append(f"{component} loaded {actual[:12]}, declared {declared[:12]}")
-        if not problems:
-            return []
+        # Not equal, so at least one component is missing, undeclared or different.
         return [
             Flag(
                 monitor=self._name,
