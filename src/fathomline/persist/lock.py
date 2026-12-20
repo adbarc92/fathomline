@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -104,7 +105,7 @@ def _seeds(where: str, entry: Mapping[str, Any]) -> tuple[int, ...]:
     if not all(isinstance(seed, int) and not isinstance(seed, bool) for seed in seeds):
         raise LockError(f"{where}: every seed must be an integer")
     # A repeated seed would count one episode twice toward a gate's n.
-    repeated = sorted({seed for seed in seeds if seeds.count(seed) > 1})
+    repeated = sorted(seed for seed, count in Counter(seeds).items() if count > 1)
     if repeated:
         raise LockError(f"{where}: repeated seeds {repeated}")
     return tuple(seeds)

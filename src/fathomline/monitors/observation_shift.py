@@ -42,7 +42,7 @@ class FrameBand:
                 raise ValueError(
                     f"band for {stat} must be finite with low < high, got {(low, high)}"
                 )
-        self._bands = dict(bands)
+        self._items = tuple(bands.items())
         self._extract = extract
         self._name = name
 
@@ -52,8 +52,9 @@ class FrameBand:
 
     def on_step(self, record: StepRecord) -> Sequence[Flag]:
         stats = self._extract(record.observation)
-        outside: list[str] = []
-        for stat, (low, high) in self._bands.items():
+        # Allocated on the first value outside its band only: almost every step is clean.
+        outside: list[str] | None = None
+        for stat, (low, high) in self._items:
             if stat not in stats:
                 raise ValueError(
                     f"monitor {self._name!r} holds {stat} to a band, but the extractor "
@@ -61,10 +62,12 @@ class FrameBand:
                 )
             value = stats[stat]
             if not low <= value <= high:
+                if outside is None:
+                    outside = []
                 # Exact values: rounded, a value just outside would read as on the edge.
                 outside.append(f"{stat} = {value!r} not in [{low!r}, {high!r}]")
-        if not outside:
-            return []
+        if outside is None:
+            return ()
         return [
             Flag(
                 monitor=self._name,

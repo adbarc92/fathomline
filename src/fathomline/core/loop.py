@@ -8,9 +8,11 @@ may depend on; nothing carries over from the episode before it.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import struct
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
@@ -18,9 +20,15 @@ from fathomline.core.protocols import Env, Monitor, Policy
 from fathomline.core.types import Action, EpisodeResult, Flag, RunManifest, RunResult, StepRecord
 
 
-def _update(digest: hashlib._Hash, action: Action) -> None:
+@functools.cache
+def _packer(length: int) -> Callable[..., bytes]:
     # Length-prefixed so two different step boundaries cannot hash alike.
-    digest.update(struct.pack(f"<I{len(action)}d", len(action), *action))
+    return struct.Struct(f"<I{length}d").pack
+
+
+def _update(digest: hashlib._Hash, action: Action) -> None:
+    length = len(action)
+    digest.update(_packer(length)(length, *action))
 
 
 def action_hash(actions: Iterable[Action]) -> str:
@@ -56,22 +64,26 @@ def run_episode(
     max_reward = float("-inf")
     success = False
     steps = 0
+    # Bound once: this loop runs every step of every episode.
+    act, step, update = policy.act, env.step, digest.update
 
     for index in range(max_steps):
-        action = policy.act(observation)
-        transition = env.step(action)
-        _update(digest, action)
+        action = act(observation)
+        transition = step(action)
+        length = len(action)
+        update(_packer(length)(length, *action))
         if actions is not None:
             actions.append(action)
 
-        record = StepRecord(
-            index=index, observation=observation, action=action, reward=transition.reward
-        )
-        for monitor in monitors:
-            flags.extend(monitor.on_step(record))
+        reward = transition.reward
+        if monitors:
+            record = StepRecord(index=index, observation=observation, action=action, reward=reward)
+            for monitor in monitors:
+                flags.extend(monitor.on_step(record))
 
-        sum_reward += transition.reward
-        max_reward = max(max_reward, transition.reward)
+        sum_reward += reward
+        if reward > max_reward:
+            max_reward = reward
         steps = index + 1
         if transition.done:
             success = transition.success
@@ -116,7 +128,7 @@ def run_sweep(
     """
     if not seeds:
         raise ValueError("a sweep needs at least one seed")
-    repeated = sorted({seed for seed in seeds if list(seeds).count(seed) > 1})
+    repeated = sorted(seed for seed, count in Counter(seeds).items() if count > 1)
     if repeated:
         raise ValueError(f"seeds must be unique; repeated: {', '.join(map(str, repeated))}")
 

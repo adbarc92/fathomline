@@ -24,16 +24,19 @@ still truncate one, which `read_run` would then refuse.)
 from __future__ import annotations
 
 import dataclasses
+import functools
+import hashlib
 import json
 import os
 import shutil
 import struct
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from fathomline.core.loop import Sweep, action_hash
+from fathomline.core.loop import Sweep
 from fathomline.core.schema import SchemaError, from_document, to_document
 from fathomline.core.types import Action, EpisodeResult, RunResult
 from fathomline.persist.host import Host
@@ -45,6 +48,11 @@ TRAJECTORIES_DIRNAME = "trajectories"
 
 #: Version of `run.json`, independent of the result schema it sits beside.
 RUN_SCHEMA_VERSION = 1
+
+_HOST_FIELDS = dataclasses.fields(Host)
+
+#: The length prefix `action_hash` puts before each action's float64s.
+_LENGTH = struct.Struct("<I")
 
 
 class RunDirError(ValueError):
@@ -122,9 +130,8 @@ def read_run(run_dir: Path) -> PersistedRun:
     if not result.manifest.seeds:
         raise RunDirError(f"{run_dir}: {RESULT_FILENAME} declares no seeds")
     if len(set(result.manifest.seeds)) != len(result.manifest.seeds):
-        repeated = sorted(
-            {seed for seed in result.manifest.seeds if result.manifest.seeds.count(seed) > 1}
-        )
+        counts = Counter(result.manifest.seeds)
+        repeated = sorted(seed for seed, count in counts.items() if count > 1)
         raise RunDirError(f"{run_dir}: {RESULT_FILENAME} declares repeated seeds {repeated}")
     if result.manifest.max_steps < 1:
         raise RunDirError(
@@ -160,16 +167,20 @@ def read_run(run_dir: Path) -> PersistedRun:
     return PersistedRun(result=result, record=record, trajectories=trajectories)
 
 
+@functools.cache
+def _floats(length: int) -> struct.Struct:
+    return struct.Struct(f"<{length}d")
+
+
 def _encode(action: Action) -> str:
     """The action's float64s, little-endian, as hex: the bytes `action_hash` consumes."""
-    return struct.pack(f"<{len(action)}d", *action).hex()
+    return _floats(len(action)).pack(*action).hex()
 
 
-def _decode(text: str) -> Action:
-    raw = bytes.fromhex(text)
+def _decode(raw: bytes) -> Action:
     if len(raw) % 8:
         raise ValueError(f"{len(raw)} bytes is not a whole number of float64s")
-    return struct.unpack(f"<{len(raw) // 8}d", raw)
+    return _floats(len(raw) // 8).unpack(raw)
 
 
 def _write_json(path: Path, document: object, *, indent: int | None = 2) -> None:
@@ -188,7 +199,9 @@ def _record_document(record: RunRecord) -> dict[str, Any]:
         },
         "started_at": record.started_at,
         "episode_durations": list(record.episode_durations),
-        "host": dataclasses.asdict(record.host),
+        # Shallow, unlike `dataclasses.asdict`: Host holds no dataclasses, and the
+        # document is serialized at once, so there is nothing to deep-copy.
+        "host": {field.name: getattr(record.host, field.name) for field in _HOST_FIELDS},
         "argv": list(record.argv),
     }
 
@@ -251,17 +264,27 @@ def _read_record(path: Path) -> RunRecord:
 
 def _read_trajectory(path: Path, episode: EpisodeResult) -> tuple[Action, ...]:
     document = _read_object(path)
+    # The stored bytes are the ones `action_hash` packs, so they are hashed as read
+    # (each after its length prefix) rather than unpacked and packed again.
+    digest = hashlib.sha256()
+    decoded: list[Action] = []
     try:
-        actions = tuple(_decode(action) for action in document["actions"])
+        for text in document["actions"]:
+            raw = bytes.fromhex(text)
+            action = _decode(raw)
+            digest.update(_LENGTH.pack(len(action)))
+            digest.update(raw)
+            decoded.append(action)
     except (KeyError, TypeError, ValueError) as exc:
         raise RunDirError(f"{path}: malformed trajectory: {exc!r}") from exc
+    actions = tuple(decoded)
     if document.get("seed") != episode.seed or len(actions) != episode.steps:
         raise RunDirError(
             f"{path}: expected {episode.steps} actions of seed {episode.seed}, "
             f"got {len(actions)} of seed {document.get('seed')!r}"
         )
 
-    recomputed = action_hash(actions)
+    recomputed = digest.hexdigest()
     if recomputed != episode.action_hash:
         raise RunDirError(
             f"{path}: the actions hash to {recomputed}, "

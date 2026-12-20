@@ -6,7 +6,6 @@ does not recognise would report numbers nobody measured in that shape.
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Mapping
 from typing import Any
 
@@ -20,7 +19,36 @@ class SchemaError(ValueError):
 
 
 def to_document(result: RunResult) -> dict[str, Any]:
-    return {"schema_version": SCHEMA_VERSION, **dataclasses.asdict(result)}
+    # Built field by field rather than with `dataclasses.asdict`, which deep-copies
+    # every value; the shape is the same, tuples included.
+    manifest = result.manifest
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "manifest": {
+            "fathomline_version": manifest.fathomline_version,
+            "policy": {"name": manifest.policy.name, "revision": manifest.policy.revision},
+            "env": {"name": manifest.env.name, "revision": manifest.env.revision},
+            "seeds": tuple(manifest.seeds),
+            "max_steps": manifest.max_steps,
+            "python_version": manifest.python_version,
+            "platform": manifest.platform,
+        },
+        "episodes": tuple(
+            {
+                "seed": episode.seed,
+                "steps": episode.steps,
+                "success": episode.success,
+                "sum_reward": episode.sum_reward,
+                "max_reward": episode.max_reward,
+                "action_hash": episode.action_hash,
+                "flags": tuple(
+                    {"monitor": flag.monitor, "step": flag.step, "reason": flag.reason}
+                    for flag in episode.flags
+                ),
+            }
+            for episode in result.episodes
+        ),
+    }
 
 
 def from_document(document: Mapping[str, Any]) -> RunResult:
