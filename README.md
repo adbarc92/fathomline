@@ -1,5 +1,9 @@
 # Fathomline
 
+[![CI](https://img.shields.io/github/actions/workflow/status/adbarc92/fathomline/ci.yml?branch=main&label=CI)](https://github.com/adbarc92/fathomline/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.12%2B-blue)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 **An evaluation harness for learned robot policies.** A fathom line is the marked line a crew drops
 to measure depth before trusting the water. This measures whether a policy actually works, rather
 than reporting that it does.
@@ -17,7 +21,7 @@ than reporting that it does.
 > activates once the first result is committed under `results/`; until then it skips and proves nothing.
 
 **Every claim below has a command that proves it.** A claim without one does not belong in this
-file — that rule is the point of the project, so it applies to the project's own README first.
+file. That rule is the point of the project, so it applies to the project's own README first.
 
 | Claim | Proving command |
 |---|---|
@@ -38,18 +42,18 @@ file — that rule is the point of the project, so it applies to the project's o
 
 Four capabilities. Each is a claim this README only makes once a command proves it.
 
-1. **A fail-closed gate** (built) — the Clopper-Pearson exact lower bound on the success rate,
+1. **A fail-closed gate** (built): the Clopper-Pearson exact lower bound on the success rate,
    compared with a declared threshold, plus a declared minimum *n*, returned as a CI exit code. Too
    small a sample fails; it does not pass. The bound is the lower end of a two-sided 95% interval,
    i.e. a one-sided 97.5% lower confidence bound (ruling D6).
-2. **A structured report** (built) — machine-readable first, human-readable second, regenerable
+2. **A structured report** (built): machine-readable first, human-readable second, regenerable
    from saved results without re-running.
-3. **Out-of-envelope flagging** (built; D10 monitors wired into `eval`, `sweep`, and `reproduce`) —
+3. **Out-of-envelope flagging** (built; D10 monitors wired into `eval`, `sweep`, and `reproduce`):
    the conditions a run was tested for are written down first (ruling D10: loaded pipeline
    provenance, ±1.1 arm action bound, third-person frame brightness/noise band, exact task
    instruction; see [`docs/MONITORS.md`](docs/MONITORS.md)), and a run outside them is **flagged,
    never silently reported**. The gate never passes a flagged run.
-4. **Determinism** (pinned; cross-host evidence pending) — each episode records an
+4. **Determinism** (pinned; cross-host evidence pending): each episode records an
    action-trajectory hash, and every persisted run records the host it ran on, so a run can be
    compared with a re-run. The hash depends on torch's thread count and kernel instruction set, so
    the image pins both, and `sweep` and `reproduce` refuse to run off the pin (ruling D9b). D9b scopes the
@@ -80,4 +84,4 @@ Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Security reports:
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

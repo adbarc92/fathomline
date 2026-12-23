@@ -5,6 +5,11 @@ description = "An evaluation harness for learned robot policies: fail-closed sta
 requires-python = ">=3.12"
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/adbarc92/fathomline"
+Repository = "https://github.com/adbarc92/fathomline"
+Issues = "https://github.com/adbarc92/fathomline/issues"
+
 # The real fixture (D1/D2): pinned exactly, because results are bound to the LeRobot
 # version (spike finding 4). An extra rather than a dependency, so the unit and lint
 # jobs, and Windows development against the fake, never install a simulator. Linux
