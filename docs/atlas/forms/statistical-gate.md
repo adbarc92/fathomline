@@ -3,7 +3,7 @@ form: statistical-gate
 owner: alex
 status: active
 globs: ["src/fathomline/gates/**"]
-level: E1
+level: E0
 last-drill: never
 ---
 
@@ -12,7 +12,7 @@ Keep the D6 Clopper-Pearson statistical pass/fail gate strictly fail-closed so f
 
 ## Interface
 See map module `gates`.
-Entry points: `clopper_pearson_lower`, `evaluate`, `gates.command.main`.
+Entry points: `clopper_pearson_lower`, `evaluate`, `gates.command.run`.
 
 ## Invariants
 I1: `clopper_pearson_lower(k, n)` never overstates the exact rational binomial lower bound (`_exact_upper_tail(k, n, Fraction(bound)) <= (1 - confidence) / 2`).

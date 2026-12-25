@@ -3,7 +3,7 @@ form: persist-determinism
 owner: alex
 status: active
 globs: ["src/fathomline/persist/**", "src/fathomline/core/loop.py"]
-level: E1
+level: E0
 last-drill: never
 ---
 

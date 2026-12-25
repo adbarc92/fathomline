@@ -32,4 +32,4 @@ Owner: Alex Barclay · Updated: 2026-12-24
 ## Security seams & Atlas Forms
 - `docs/atlas/forms/persist-determinism.md` — atomic staging, bit-exact float64/NaN round-trip, `action_hash` integrity, and `week2-run` compatibility.
 - `docs/atlas/forms/statistical-gate.md` — exact rational Clopper-Pearson bound, D6 95% floor, and fail-closed exit codes.
-- `docs/atlas/forms/monitor-envelope.md` — D10 monitor contracts, NaN rejection, D9b `Dockerfile` pins, and 100% core coverage.
+- `docs/atlas/forms/monitor-envelope.md` — D10 monitor contracts, NaN rejection, pinned Hub artifact digests (`pins.py`), and 100% core coverage.

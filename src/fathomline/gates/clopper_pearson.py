@@ -26,9 +26,9 @@ _MARGIN = 1e-9
 _EPSILON = 1e-14
 
 
-#: Relative bracket tolerance before applying `_MARGIN`. Four orders of magnitude
-#: tighter than `_MARGIN` so the shaded bound is invariant to root-finding error.
-_TOLERANCE = 1e-13
+#: Relative bracket tolerance before applying `_MARGIN`. Six orders of magnitude
+#: tighter than `_MARGIN` so the shaded bound stays strictly monotone in `confidence`.
+_TOLERANCE = 1e-15
 
 
 def clopper_pearson_lower(successes: int, episodes: int, *, confidence: float = 0.95) -> float:

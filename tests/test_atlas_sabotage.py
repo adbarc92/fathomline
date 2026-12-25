@@ -34,7 +34,9 @@ def _stage_copy(tmp_path: Path) -> Path:
     work = tmp_path / "repo"
     shutil.copytree(ROOT / "src", work / "src")
     shutil.copytree(ROOT / "tests", work / "tests")
-    shutil.copy2(ROOT / "pyproject.toml", work / "pyproject.toml")
+    shutil.copytree(ROOT / "docs" / "monitor-checks", work / "docs" / "monitor-checks")
+    for extra in ("pyproject.toml", "Dockerfile", "tests.lock"):
+        shutil.copy2(ROOT / extra, work / extra)
     return work
 
 
@@ -53,6 +55,8 @@ def _run_gate(work: Path, gate_id: str) -> subprocess.CompletedProcess[str]:
 
 def test_persist_determinism_gate_catches_signed_zero_sabotage(tmp_path: Path) -> None:
     work = _stage_copy(tmp_path)
+    clean = _run_gate(work, "persist-determinism.G1")
+    assert clean.returncode == 0, clean.stdout + clean.stderr
     target = work / "src" / "fathomline" / "persist" / "compare.py"
     original = target.read_text(encoding="utf-8")
     sabotaged = original.replace("if left == right and 0.0 not in left:", "if left == right:")
@@ -64,6 +68,8 @@ def test_persist_determinism_gate_catches_signed_zero_sabotage(tmp_path: Path) -
 
 def test_statistical_gate_catches_overstated_bound_sabotage(tmp_path: Path) -> None:
     work = _stage_copy(tmp_path)
+    clean = _run_gate(work, "statistical-gate.G1")
+    assert clean.returncode == 0, clean.stdout + clean.stderr
     target = work / "src" / "fathomline" / "gates" / "clopper_pearson.py"
     original = target.read_text(encoding="utf-8")
     sabotaged = original.replace("_MARGIN = 1e-9", "_MARGIN = -1e-3")
@@ -75,6 +81,8 @@ def test_statistical_gate_catches_overstated_bound_sabotage(tmp_path: Path) -> N
 
 def test_monitor_envelope_gate_catches_nan_bypass_sabotage(tmp_path: Path) -> None:
     work = _stage_copy(tmp_path)
+    clean = _run_gate(work, "monitor-envelope.G1")
+    assert clean.returncode == 0, clean.stdout + clean.stderr
     target = work / "src" / "fathomline" / "monitors" / "action_bound.py"
     original = target.read_text(encoding="utf-8")
     sabotaged = original.replace(

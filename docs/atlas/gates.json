@@ -30,7 +30,7 @@
       "check": "pytest tests/test_monitors.py tests/test_monitor_action_bound.py tests/test_monitor_instruction.py tests/test_monitor_observation_shift.py tests/test_monitor_provenance.py tests/test_lerobot_pins.py -q",
       "where": ["commit", "ci", "session-stop"],
       "mode": "shadow",
-      "fixHint": "Flag NaN/infinity in ActionBound and FrameBand, enforce MonitorSuite attribution, and keep Dockerfile D9b pins synced with PINNED_TORCH.",
+      "fixHint": "Flag NaN/infinity in ActionBound and FrameBand, enforce MonitorSuite attribution, and keep Hub pin tree digests intact.",
       "timeoutMs": 60000,
       "since": "2026-12-24"
     }

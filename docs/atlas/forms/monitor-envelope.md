@@ -3,7 +3,7 @@ form: monitor-envelope
 owner: alex
 status: active
 globs: ["src/fathomline/monitors/**", "src/fathomline/adapters/lerobot/pins.py"]
-level: E1
+level: E0
 last-drill: never
 ---
 

@@ -128,7 +128,12 @@ def tree_digest(root: Path) -> str:
         dir_path = Path(dirpath)
         rel_prefix = "" if dirpath == root_str else dir_path.relative_to(root).as_posix() + "/"
         for name in filenames:
-            files.append((rel_prefix + name, dir_path / name))
+            if dirpath == root_str and name == _HUB_METADATA_DIR:
+                continue
+            path = dir_path / name
+            if not path.is_file():
+                continue
+            files.append((rel_prefix + name, path))
     if not files:
         raise FileNotFoundError(f"no files under {root}")
     files.sort()

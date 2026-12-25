@@ -99,6 +99,19 @@ def test_the_bound_rises_with_successes_and_with_sample_size_at_a_fixed_rate() -
     assert by_size == sorted(by_size)
 
 
+def test_the_bound_handles_extreme_confidence_near_one_monotonically() -> None:
+    high = math.nextafter(1.0, 0.0)
+    bound_high = clopper_pearson_lower(5, 10, confidence=high)
+    bound_mid = clopper_pearson_lower(5, 10, confidence=0.999999)
+    assert 0.0 < bound_high < bound_mid
+    # Nearby confidences stay monotone without bracket-tolerance inversion.
+    c1 = 0.95
+    c2 = math.nextafter(c1, 1.0)
+    assert clopper_pearson_lower(50, 100, confidence=c2) <= clopper_pearson_lower(
+        50, 100, confidence=c1
+    )
+
+
 def test_a_wider_confidence_gives_a_lower_bound() -> None:
     assert clopper_pearson_lower(8, 10, confidence=0.99) < clopper_pearson_lower(8, 10)
     assert clopper_pearson_lower(8, 10, confidence=0.80) > clopper_pearson_lower(8, 10)

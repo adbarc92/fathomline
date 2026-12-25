@@ -93,10 +93,12 @@ def write_run(
     argv: Sequence[str],
 ) -> Path:
     """Persist `sweep` as a new run directory and return its path."""
-    if sweep.result.manifest.seeds != seed_set.seeds:
+    seeds = sweep.result.manifest.seeds
+    if not seeds or len(set(seeds)) != len(seeds):
+        raise RunDirError(f"manifest seeds must be non-empty and unique, got {seeds}")
+    if seeds != seed_set.seeds:
         raise RunDirError(
-            f"the sweep ran seeds {sweep.result.manifest.seeds}, "
-            f"not seed set {seed_set.name!r} {seed_set.seeds}"
+            f"the sweep ran seeds {seeds}, not seed set {seed_set.name!r} {seed_set.seeds}"
         )
     if run_dir.exists():
         raise RunDirError(f"{run_dir} already exists; a persisted run is never overwritten")

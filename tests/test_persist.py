@@ -667,6 +667,48 @@ def test_first_divergence_locates_the_step() -> None:
     divergence = first_divergence([(math.nan,)], [(NEGATIVE_NAN,)])
     assert divergence is not None
     assert divergence.step == 0
+    # +0.0 and -0.0 hash differently, so they diverge in either order.
+    assert first_divergence([(0.0,)], [(-0.0,)]) == Divergence(step=0, max_abs_diff=0.0)
+    assert first_divergence([(-0.0,)], [(0.0,)]) == Divergence(step=0, max_abs_diff=0.0)
+
+
+def test_write_run_rejects_empty_or_duplicate_seeds_before_staging(tmp_path: Path) -> None:
+    base = _sweep((1,))
+    empty_manifest = dataclasses.replace(base.result.manifest, seeds=())
+    empty_result = dataclasses.replace(base.result, manifest=empty_manifest, episodes=())
+    empty_sweep = dataclasses.replace(base, result=empty_result, trajectories=(), durations=())
+    empty_dir = tmp_path / "empty"
+    with pytest.raises(RunDirError, match="non-empty and unique"):
+        write_run(
+            empty_dir,
+            empty_sweep,
+            seed_set=SeedSet(name="empty", seeds=(), description="empty"),
+            host=HOST,
+            started_at="2026-01-01T00:00:00Z",
+            argv=("sweep",),
+        )
+    assert not empty_dir.with_name(".empty.partial").exists()
+
+    ep0 = base.result.episodes[0]
+    dup_manifest = dataclasses.replace(base.result.manifest, seeds=(1, 1))
+    dup_result = dataclasses.replace(base.result, manifest=dup_manifest, episodes=(ep0, ep0))
+    dup_sweep = dataclasses.replace(
+        base,
+        result=dup_result,
+        trajectories=(base.trajectories[0], base.trajectories[0]),
+        durations=(0.1, 0.1),
+    )
+    dup_dir = tmp_path / "dup"
+    with pytest.raises(RunDirError, match="non-empty and unique"):
+        write_run(
+            dup_dir,
+            dup_sweep,
+            seed_set=SeedSet(name="dup", seeds=(1, 1), description="dup"),
+            host=HOST,
+            started_at="2026-01-01T00:00:00Z",
+            argv=("sweep",),
+        )
+    assert not dup_dir.with_name(".dup.partial").exists()
 
 
 def test_mixed_dimension_and_whitespace_hex_trajectories_roundtrip(tmp_path: Path) -> None:
