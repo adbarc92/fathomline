@@ -41,9 +41,11 @@ class FakeEnv:
         self._succeeds = False
         self._position = 0.0
         self._steps = 0
+        self._rng = random.Random()
 
     def reset(self, seed: int) -> Observation:
-        rng = random.Random(seed)
+        rng = self._rng
+        rng.seed(seed)
         self._succeeds = rng.random() < self._success_rate
         self._position = rng.uniform(-1.0, 1.0)
         self._steps = 0
@@ -77,7 +79,7 @@ class FakePolicy:
         self._rng = random.Random()
 
     def reset(self, seed: int) -> None:
-        self._rng = random.Random(seed)
+        self._rng.seed(seed)
 
     def act(self, observation: Observation) -> Action:
         position = observation["position"]

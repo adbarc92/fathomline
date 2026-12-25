@@ -53,13 +53,13 @@ from fathomline.persist.lock import SeedSet, load_lock, seed_digest
 from fathomline.persist.rundir import read_run, write_run
 from fathomline.report.markdown import render_markdown
 
-# Regression ceilings (median ms) — ratcheted to ~2.5x-3x above verified post-audit floor.
+# Regression ceilings (median ms) — ratcheted ~2.5x-3x above verified Wave 3 post-audit floor.
 CEILINGS_MS: dict[str, float] = {
-    "clopper_pearson_scale": 20.0,
+    "clopper_pearson_scale": 8.0,
     "sweep_unique_seeds_scale": 90.0,
     "monitored_sweep_hotloop": 650.0,
-    "schema_and_persist_roundtrip": 1_600.0,
-    "report_and_gate_pipeline": 16.0,
+    "schema_and_persist_roundtrip": 1_100.0,
+    "report_and_gate_pipeline": 14.0,
 }
 
 CEILINGS_PEAK_KIB: dict[str, float] = {
@@ -67,7 +67,7 @@ CEILINGS_PEAK_KIB: dict[str, float] = {
     "sweep_unique_seeds_scale": 3_000.0,
     "monitored_sweep_hotloop": 28_000.0,
     "schema_and_persist_roundtrip": 16_000.0,
-    "report_and_gate_pipeline": 2_000.0,
+    "report_and_gate_pipeline": 1_200.0,
 }
 
 

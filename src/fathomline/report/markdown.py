@@ -21,14 +21,16 @@ HASH_PREFIX = 12
 
 def render_markdown(result: RunResult, gate: GateVerdict | None = None) -> str:
     flagged = flagged_episodes(result)
+    n = len(result.episodes)
+    successes = sum(episode.success for episode in result.episodes)
     sections = [
         _title(result, flagged),
         f"Rendered from result schema v{SCHEMA_VERSION}. "
         "The JSON is canonical; numbers here are rounded for display.",
         _provenance(result),
-        _summary(result, flagged),
-        _gate(gate, result, flagged=bool(flagged)),
-        _flags(result),
+        _summary(n, successes, len(flagged)),
+        _gate(gate, n=n, successes=successes, flagged=bool(flagged)),
+        _flags(flagged),
         _episodes(result),
     ]
     return "\n\n".join(sections) + "\n"
@@ -65,9 +67,7 @@ def _provenance(result: RunResult) -> str:
     )
 
 
-def _summary(result: RunResult, flagged: Sequence[EpisodeResult]) -> str:
-    n = len(result.episodes)
-    successes = sum(episode.success for episode in result.episodes)
+def _summary(n: int, successes: int, flagged_count: int) -> str:
     rate = f"{successes / n:.1%}" if n else "n/a"
     return "## Summary\n\n" + _table(
         ("Metric", "Value"),
@@ -75,12 +75,12 @@ def _summary(result: RunResult, flagged: Sequence[EpisodeResult]) -> str:
             ("Episodes", str(n)),
             ("Successes", str(successes)),
             ("Success rate", rate),
-            ("Flagged episodes", str(len(flagged))),
+            ("Flagged episodes", str(flagged_count)),
         ],
     )
 
 
-def _gate(gate: GateVerdict | None, result: RunResult, *, flagged: bool) -> str:
+def _gate(gate: GateVerdict | None, *, n: int, successes: int, flagged: bool) -> str:
     if gate is None:
         return "## Gate\n\nNot evaluated: this run has no gate verdict."
     verdict = "PASS" if gate.passed else "FAIL"
@@ -94,19 +94,17 @@ def _gate(gate: GateVerdict | None, result: RunResult, *, flagged: bool) -> str:
             ("Threshold", f"{gate.threshold:.4f}"),
         ],
     )
-    for contradiction in _contradictions(gate, result, flagged=flagged):
+    for contradiction in _contradictions(gate, n=n, successes=successes, flagged=flagged):
         text += f"\n\n> **Contradiction:** {contradiction}"
     return text
 
 
-def _contradictions(gate: GateVerdict, result: RunResult, *, flagged: bool) -> list[str]:
+def _contradictions(gate: GateVerdict, *, n: int, successes: int, flagged: bool) -> list[str]:
     """Every way the verdict disagrees with the run it sits beside, or with ruling D6.
 
     The report does not judge the run; the gate does. But it never shows a verdict
     the data beside it contradicts without saying so.
     """
-    n = len(result.episodes)
-    successes = sum(episode.success for episode in result.episodes)
     found = []
     if (gate.successes, gate.n) != (successes, n):
         found.append(
@@ -132,34 +130,31 @@ def _contradictions(gate: GateVerdict, result: RunResult, *, flagged: bool) -> l
     return found
 
 
-def _flags(result: RunResult) -> str:
+def _flags(flagged: Sequence[EpisodeResult]) -> str:
+    if not flagged:
+        return "## Monitor flags\n\nNone raised."
     rows = [
         (str(episode.seed), str(flag.step), flag.monitor, flag.reason)
-        for episode in result.episodes
+        for episode in flagged
         for flag in episode.flags
     ]
-    if not rows:
-        return "## Monitor flags\n\nNone raised."
     return "## Monitor flags\n\n" + _table(("Episode seed", "Step", "Monitor", "Reason"), rows)
 
 
 def _episodes(result: RunResult) -> str:
     if not result.episodes:
         return "## Episodes\n\nNone."
-    rows = [
-        (
-            str(episode.seed),
-            "yes" if episode.success else "no",
-            str(episode.steps),
-            f"{episode.sum_reward:.4f}",
-            f"{episode.max_reward:.4f}",
-            str(len(episode.flags)),
-            f"`{episode.action_hash[:HASH_PREFIX]}`",
-        )
-        for episode in result.episodes
+    lines = [
+        "| Seed | Success | Steps | Sum reward | Max reward | Flags | Action hash |",
+        "|---|---|---|---|---|---|---|",
     ]
-    header = ("Seed", "Success", "Steps", "Sum reward", "Max reward", "Flags", "Action hash")
-    return "## Episodes\n\n" + _table(header, rows)
+    lines.extend(
+        f"| {episode.seed} | {'yes' if episode.success else 'no'} | {episode.steps} "
+        f"| {episode.sum_reward:.4f} | {episode.max_reward:.4f} | {len(episode.flags)} "
+        f"| `{_cell(episode.action_hash[:HASH_PREFIX])}` |"
+        for episode in result.episodes
+    )
+    return "## Episodes\n\n" + "\n".join(lines)
 
 
 def _table(header: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:

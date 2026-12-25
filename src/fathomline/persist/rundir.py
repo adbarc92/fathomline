@@ -26,12 +26,14 @@ from __future__ import annotations
 import dataclasses
 import functools
 import hashlib
+import itertools
 import json
 import os
 import shutil
 import struct
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -112,19 +114,78 @@ def write_run(
     (staging / TRAJECTORIES_DIRNAME).mkdir(parents=True)
     _write_json(staging / RESULT_FILENAME, to_document(sweep.result))
     _write_json(staging / RUN_FILENAME, _record_document(record))
-    for episode, actions in zip(sweep.result.episodes, sweep.trajectories, strict=True):
-        _write_json(
-            staging / TRAJECTORIES_DIRNAME / f"{episode.seed}.json",
-            {"seed": episode.seed, "actions": [_encode(action) for action in actions]},
-            indent=None,
-        )
-    read_run(staging)  # A directory that exists must read back; refuse it here if not.
+    use_fast_encode = _encode is _DEFAULT_ENCODE
+    traj_dir = staging / TRAJECTORIES_DIRNAME
+
+    def write_one(pair: tuple[EpisodeResult, tuple[Action, ...]]) -> None:
+        episode, actions = pair
+        traj_path = traj_dir / f"{episode.seed}.json"
+        if (
+            use_fast_encode
+            and actions
+            and (dim := len(actions[0])) > 0
+            and all(len(action) == dim for action in actions)
+        ):
+            hex_all = struct.pack(
+                f"<{len(actions) * dim}d", *itertools.chain.from_iterable(actions)
+            ).hex()
+            step_hex = dim * 16
+            joined = '", "'.join(
+                hex_all[off : off + step_hex] for off in range(0, len(hex_all), step_hex)
+            )
+            traj_path.write_text(
+                f'{{"seed": {episode.seed}, "actions": ["{joined}"]}}\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+        else:
+            _write_json(
+                traj_path,
+                {"seed": episode.seed, "actions": [_encode(action) for action in actions]},
+                indent=None,
+            )
+
+    pairs = list(zip(sweep.result.episodes, sweep.trajectories, strict=True))
+    if len(pairs) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(pairs))) as pool:
+            list(pool.map(write_one, pairs))
+    else:
+        for pair in pairs:
+            write_one(pair)
+
+    # A directory that exists must read back; validate without retaining all float tuples in RAM.
+    staged_result, _ = _validate_run_metadata(staging)
+
+    def verify_one(episode: EpisodeResult) -> None:
+        _read_trajectory(traj_dir / f"{episode.seed}.json", episode, decode=False)
+
+    if len(staged_result.episodes) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(staged_result.episodes))) as pool:
+            list(pool.map(verify_one, staged_result.episodes))
+    else:
+        for episode in staged_result.episodes:
+            verify_one(episode)
     os.replace(staging, run_dir)
     return run_dir
 
 
 def read_run(run_dir: Path) -> PersistedRun:
     """Read a run directory back, refusing one that is incomplete or inconsistent."""
+    result, record = _validate_run_metadata(run_dir)
+    traj_dir = run_dir / TRAJECTORIES_DIRNAME
+
+    def read_one(episode: EpisodeResult) -> tuple[Action, ...]:
+        return _read_trajectory(traj_dir / f"{episode.seed}.json", episode)
+
+    if len(result.episodes) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(result.episodes))) as pool:
+            trajectories = tuple(pool.map(read_one, result.episodes))
+    else:
+        trajectories = tuple(read_one(episode) for episode in result.episodes)
+    return PersistedRun(result=result, record=record, trajectories=trajectories)
+
+
+def _validate_run_metadata(run_dir: Path) -> tuple[RunResult, RunRecord]:
     result = _read_result(run_dir / RESULT_FILENAME)
     record = _read_record(run_dir / RUN_FILENAME)
     if not result.manifest.seeds:
@@ -160,11 +221,7 @@ def read_run(run_dir: Path) -> PersistedRun:
             f"{run_dir}: {len(record.episode_durations)} episode durations "
             f"for {len(result.episodes)} episodes"
         )
-    trajectories = tuple(
-        _read_trajectory(run_dir / TRAJECTORIES_DIRNAME / f"{episode.seed}.json", episode)
-        for episode in result.episodes
-    )
-    return PersistedRun(result=result, record=record, trajectories=trajectories)
+    return result, record
 
 
 @functools.cache
@@ -175,6 +232,9 @@ def _floats(length: int) -> struct.Struct:
 def _encode(action: Action) -> str:
     """The action's float64s, little-endian, as hex: the bytes `action_hash` consumes."""
     return _floats(len(action)).pack(*action).hex()
+
+
+_DEFAULT_ENCODE = _encode
 
 
 def _decode(raw: bytes) -> Action:
@@ -262,26 +322,52 @@ def _read_record(path: Path) -> RunRecord:
     return record
 
 
-def _read_trajectory(path: Path, episode: EpisodeResult) -> tuple[Action, ...]:
+def _read_trajectory(
+    path: Path, episode: EpisodeResult, *, decode: bool = True
+) -> tuple[Action, ...]:
     document = _read_object(path)
     # The stored bytes are the ones `action_hash` packs, so they are hashed as read
     # (each after its length prefix) rather than unpacked and packed again.
     digest = hashlib.sha256()
-    decoded: list[Action] = []
     try:
-        for text in document["actions"]:
-            raw = bytes.fromhex(text)
-            action = _decode(raw)
-            digest.update(_LENGTH.pack(len(action)))
-            digest.update(raw)
-            decoded.append(action)
+        raw_actions = document["actions"]
+        actions: tuple[Action, ...] | None = None
+        if (
+            isinstance(raw_actions, list)
+            and raw_actions
+            and isinstance(raw_actions[0], str)
+            and (hex_len := len(raw_actions[0])) > 0
+            and hex_len % 16 == 0
+            and all(isinstance(text, str) and len(text) == hex_len for text in raw_actions)
+        ):
+            all_raw = bytes.fromhex("".join(raw_actions))
+            byte_len = hex_len // 2
+            if len(all_raw) == len(raw_actions) * byte_len:
+                dim = byte_len // 8
+                prefix = _LENGTH.pack(dim)
+                view = memoryview(all_raw)
+                update = digest.update
+                for off in range(0, len(all_raw), byte_len):
+                    update(prefix)
+                    update(view[off : off + byte_len])
+                actions = tuple(_floats(dim).iter_unpack(all_raw)) if decode else ()
+                action_count = len(raw_actions)
+        if actions is None:
+            decoded: list[Action] = []
+            for text in raw_actions:
+                raw = bytes.fromhex(text)
+                action = _decode(raw)
+                digest.update(_LENGTH.pack(len(action)))
+                digest.update(raw)
+                decoded.append(action)
+            actions = tuple(decoded)
+            action_count = len(actions)
     except (KeyError, TypeError, ValueError) as exc:
         raise RunDirError(f"{path}: malformed trajectory: {exc!r}") from exc
-    actions = tuple(decoded)
-    if document.get("seed") != episode.seed or len(actions) != episode.steps:
+    if document.get("seed") != episode.seed or action_count != episode.steps:
         raise RunDirError(
             f"{path}: expected {episode.steps} actions of seed {episode.seed}, "
-            f"got {len(actions)} of seed {document.get('seed')!r}"
+            f"got {action_count} of seed {document.get('seed')!r}"
         )
 
     recomputed = digest.hexdigest()

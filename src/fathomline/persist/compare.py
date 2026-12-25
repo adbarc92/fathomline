@@ -84,6 +84,9 @@ class Divergence:
 def first_divergence(expected: Sequence[Action], actual: Sequence[Action]) -> Divergence | None:
     """The first step at which two trajectories differ, or None if they are identical."""
     for step, (left, right) in enumerate(zip(expected, actual, strict=False)):
+        # Equal tuples without +/-0.0 have identical IEEE-754 bits (distinct NaNs compare False).
+        if left == right and 0.0 not in left:
+            continue
         # Bit for bit, NaN sign and payload included: this explains a hash mismatch.
         if _packed(left) != _packed(right):
             if len(left) != len(right):

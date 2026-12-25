@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "kitVersion": "2.0.0",
+  "modules": [
+    {
+      "name": "core",
+      "globs": ["src/fathomline/core/**"]
+    },
+    {
+      "name": "persist",
+      "globs": ["src/fathomline/persist/**", "src/fathomline/reproduce/**"]
+    },
+    {
+      "name": "gates",
+      "globs": ["src/fathomline/gates/**"]
+    },
+    {
+      "name": "monitors",
+      "globs": ["src/fathomline/monitors/**"]
+    },
+    {
+      "name": "report",
+      "globs": ["src/fathomline/report/**"]
+    },
+    {
+      "name": "adapters",
+      "globs": ["src/fathomline/adapters/**"]
+    }
+  ],
+  "unmappedOnPurpose": [
+    "src/fathomline/__init__.py",
+    "src/fathomline/__main__.py",
+    "src/fathomline/cli.py",
+    "src/fathomline/fakes/**",
+    "tests/**",
+    "benchmarks/**",
+    "docs/**"
+  ],
+  "checks": {
+    "docs": "shadow",
+    "formchange": "shadow",
+    "lint": "shadow",
+    "duty": "shadow"
+  }
+}

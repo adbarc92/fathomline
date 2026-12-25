@@ -45,8 +45,6 @@ ARTIFACT_ROOT = Path(os.environ.get("FATHOMLINE_ARTIFACTS", "/opt/fathomline"))
 #: bookkeeping, not content, and it differs between downloads.
 _HUB_METADATA_DIR = ".cache"
 
-_CHUNK = 1 << 20
-
 
 @dataclass(frozen=True, slots=True)
 class HubPin:
@@ -122,19 +120,22 @@ def tree_digest(root: Path) -> str:
     Sorted by the POSIX path string, so the digest is the same on any host (a
     Windows `Path` sorts case-insensitively). The Hub's download metadata is left out.
     """
-    files = sorted(
-        (path.relative_to(root).as_posix(), path)
-        for path in root.rglob("*")
-        if path.is_file() and path.relative_to(root).parts[0] != _HUB_METADATA_DIR
-    )
+    files: list[tuple[str, Path]] = []
+    root_str = str(root)
+    for dirpath, dirnames, filenames in os.walk(root):
+        if dirpath == root_str and _HUB_METADATA_DIR in dirnames:
+            dirnames.remove(_HUB_METADATA_DIR)
+        dir_path = Path(dirpath)
+        rel_prefix = "" if dirpath == root_str else dir_path.relative_to(root).as_posix() + "/"
+        for name in filenames:
+            files.append((rel_prefix + name, dir_path / name))
     if not files:
         raise FileNotFoundError(f"no files under {root}")
+    files.sort()
     digest = hashlib.sha256()
     for relative, path in files:
-        file_digest = hashlib.sha256()
         with path.open("rb") as handle:
-            while chunk := handle.read(_CHUNK):
-                file_digest.update(chunk)
+            file_digest = hashlib.file_digest(handle, "sha256")
         digest.update(f"{relative}\0{file_digest.hexdigest()}\n".encode())
     return digest.hexdigest()
 

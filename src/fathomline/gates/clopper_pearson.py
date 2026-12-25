@@ -11,6 +11,9 @@ per evaluation rather than a sum of n terms.
 from __future__ import annotations
 
 import math
+import statistics
+
+_STANDARD_NORMAL = statistics.NormalDist()
 
 #: Relative amount the bound is shaded down by, so float error errs toward failing.
 #: One part in a billion: far above the arithmetic's error, far below any
@@ -23,6 +26,11 @@ _MARGIN = 1e-9
 _EPSILON = 1e-14
 
 
+#: Relative bracket tolerance before applying `_MARGIN`. Four orders of magnitude
+#: tighter than `_MARGIN` so the shaded bound is invariant to root-finding error.
+_TOLERANCE = 1e-13
+
+
 def clopper_pearson_lower(successes: int, episodes: int, *, confidence: float = 0.95) -> float:
     """Lower endpoint of the two-sided Clopper-Pearson interval at `confidence`.
 
@@ -31,11 +39,13 @@ def clopper_pearson_lower(successes: int, episodes: int, *, confidence: float = 
     it is the lower end of the exact 95% interval, so the probability that the
     true rate is below it is at most 2.5%.
 
-    The root is found by bisection down to adjacent floats, then shaded down by
-    `_MARGIN`. Float error in the target and the tail (about 1e-15 relative at
-    n = 1, growing with n) could otherwise overstate the bound in its last
-    digits; shading by a margin far above that error means rounding can only
-    understate the bound, so a gate never passes on a rounding error.
+    Closed forms handle the endpoints k = 1 and k = n directly. Interior cases
+    use safeguarded Newton-Raphson with the exact beta density derivative, then
+    shade the lower bracket down by `_MARGIN`. Float error in the target and the
+    tail (about 1e-15 relative at n = 1, growing with n) could otherwise overstate
+    the bound in its last digits; shading by a margin far above that error means
+    rounding can only understate the bound, so a gate never passes on a rounding
+    error.
     """
     if not 0.0 < confidence < 1.0:
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
@@ -47,29 +57,50 @@ def clopper_pearson_lower(successes: int, episodes: int, *, confidence: float = 
         return 0.0
 
     target = (1.0 - confidence) / 2.0
+    if successes == episodes:
+        return math.exp(math.log(target) / episodes) * (1.0 - _MARGIN)
+    if successes == 1:
+        return -math.expm1(math.log1p(-target) / episodes) * (1.0 - _MARGIN)
+
     # P(X >= k | n, p) = I_p(a, b), the regularized incomplete beta, with a = k, b = n - k + 1.
     a, b = float(successes), float(episodes - successes + 1)
     log_beta = math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
     switch = (a + 1.0) / (a + b + 2.0)
 
-    def upper_tail(p: float) -> float:
+    def upper_tail_and_deriv(p: float) -> tuple[float, float]:
         front = math.exp(a * math.log(p) + b * math.log1p(-p) - log_beta)
+        deriv = front / (p * (1.0 - p))
         if p > switch:
             # The continued fraction converges fast only below `switch`; use symmetry.
-            return 1.0 - front * _continued_fraction(b, a, 1.0 - p) / b
-        return front * _continued_fraction(a, b, p) / a
+            return 1.0 - front * _continued_fraction(b, a, 1.0 - p) / b, deriv
+        return front * _continued_fraction(a, b, p) / a, deriv
 
     # The tail rises with p from 0 at p = 0 to 1 at p = 1. Invariant: the tail at
     # `low` is below the target and the tail at `high` is not.
     low, high = 0.0, 1.0
+    # Seed from the Wilson score lower bound so Newton converges in 2-4 evaluations.
+    # Use inv_cdf(target) (in (0, 0.5)) rather than inv_cdf(1 - target) so extreme
+    # confidence values near 1.0 never round 1 - target to 1.0.
+    z = -_STANDARD_NORMAL.inv_cdf(target)
+    z2 = z * z
+    n = float(episodes)
+    p_hat = a / n
+    wilson = (p_hat + 0.5 * z2 / n - z * math.sqrt((p_hat * (1.0 - p_hat) + 0.25 * z2 / n) / n)) / (
+        1.0 + z2 / n
+    )
+    p = min(max(wilson, 1e-12), 1.0 - 1e-12)
     while True:
-        middle = (low + high) / 2.0
-        if middle in (low, high):
-            return low * (1.0 - _MARGIN)
-        if upper_tail(middle) < target:
-            low = middle
+        tail, deriv = upper_tail_and_deriv(p)
+        if tail < target:
+            low = p
         else:
-            high = middle
+            high = p
+        if high - low <= low * _TOLERANCE:
+            return low * (1.0 - _MARGIN)
+        if deriv > 0.0 and low < (candidate := p - (tail - target) / deriv) < high:
+            p = candidate
+        else:
+            p = (low + high) * 0.5
 
 
 def _continued_fraction(a: float, b: float, x: float) -> float:

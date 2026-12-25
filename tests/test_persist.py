@@ -667,3 +667,38 @@ def test_first_divergence_locates_the_step() -> None:
     divergence = first_divergence([(math.nan,)], [(NEGATIVE_NAN,)])
     assert divergence is not None
     assert divergence.step == 0
+
+
+def test_mixed_dimension_and_whitespace_hex_trajectories_roundtrip(tmp_path: Path) -> None:
+    """Mixed action widths and whitespace-separated hex fall back cleanly to per-action codec."""
+
+    class _MixedPolicy:
+        ref = FakePolicy.ref
+
+        def __init__(self) -> None:
+            self._step = 0
+
+        def reset(self, seed: int) -> None:
+            del seed
+            self._step = 0
+
+        def act(self, observation: object) -> tuple[float, ...]:
+            del observation
+            self._step += 1
+            return (0.25,) if self._step % 2 else (0.25, -0.5)
+
+    sweep = run_sweep(
+        FakeEnv(success_rate=1.0, horizon=3), _MixedPolicy(), seeds=SEEDS, max_steps=3
+    )
+    run_dir = _write(tmp_path / "mixed", sweep)
+    persisted = read_run(run_dir)
+    assert persisted.trajectories == sweep.trajectories
+
+    # Also test uniform-length padded hex fallback with a valid 1-dim sweep.
+    sweep2 = run_sweep(FakeEnv(success_rate=1.0, horizon=2), FakePolicy(), seeds=SEEDS, max_steps=2)
+    run_dir2 = _write(tmp_path / "padded", sweep2)
+    traj_path2 = run_dir2 / TRAJECTORIES_DIRNAME / f"{SEEDS[0]}.json"
+    doc2 = json.loads(traj_path2.read_text(encoding="utf-8"))
+    doc2["actions"] = [f"{a[:8]}  {a[8:]}{' ' * 14}" for a in doc2["actions"]]
+    traj_path2.write_text(json.dumps(doc2) + "\n", encoding="utf-8")
+    assert read_run(run_dir2).trajectories == sweep2.trajectories

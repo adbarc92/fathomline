@@ -18,6 +18,8 @@ from collections.abc import Callable, Mapping, Sequence
 
 from fathomline.core.types import Flag, Observation, StepRecord
 
+_MISSING = object()
+
 
 class FrameBand:
     """Flags any step whose frame statistics leave their declared bands.
@@ -55,13 +57,14 @@ class FrameBand:
         # Allocated on the first value outside its band only: almost every step is clean.
         outside: list[str] | None = None
         for stat, (low, high) in self._items:
-            if stat not in stats:
+            raw = stats.get(stat, _MISSING)
+            if raw is _MISSING:
                 raise ValueError(
                     f"monitor {self._name!r} holds {stat} to a band, but the extractor "
                     f"returned no {stat} for step {record.index}"
                 )
-            value = stats[stat]
-            if not low <= value <= high:
+            value = raw
+            if not low <= value <= high:  # type: ignore[operator]
                 if outside is None:
                     outside = []
                 # Exact values: rounded, a value just outside would read as on the edge.

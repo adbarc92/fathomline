@@ -41,6 +41,7 @@ class ActionBound:
         if repeated:
             raise ValueError(f"dimensions must be unique; repeated: {repeated}")
         self._limit = limit
+        self._neg_limit = -limit
         self._dims = tuple(dims)
         self._highest = max(self._dims)
         self._name = name
@@ -58,10 +59,16 @@ class ActionBound:
                 f"but step {record.index} has an action of length {len(action)}"
             )
         limit = self._limit
-        # Clean steps are the common case: check them without building a list.
-        if all(abs(action[dim]) <= limit for dim in self._dims):
+        neg_limit = self._neg_limit
+        # Clean steps are the common case: avoid generator frames and `abs()` calls.
+        for dim in self._dims:
+            if not neg_limit <= action[dim] <= limit:
+                break
+        else:
             return ()
-        outside = [(dim, action[dim]) for dim in self._dims if not abs(action[dim]) <= limit]
+        outside = [
+            (dim, action[dim]) for dim in self._dims if not neg_limit <= action[dim] <= limit
+        ]
         values = ", ".join(f"dim {dim} = {value!r}" for dim, value in outside)
         return [
             Flag(
