@@ -392,7 +392,7 @@ def _read_record(path: Path) -> RunRecord:
             argv=tuple(raw_argv),
         )
         digest = declared["digest"]
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, OverflowError) as exc:  # Overflow: a duration past float64
         raise RunDirError(f"{path}: malformed run record: {exc!r}") from exc
     if digest != seed_set.digest:
         raise RunDirError(

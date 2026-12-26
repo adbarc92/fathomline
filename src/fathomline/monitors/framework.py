@@ -59,7 +59,9 @@ class MonitorSuite:
         index = record.index
         for on_step, name in self._named:
             step_flags = on_step(record)
-            if not step_flags:
+            # Only an empty tuple is skipped: None must reach the loop below and raise there,
+            # not read as a clean step.
+            if step_flags.__class__ is tuple and not step_flags:
                 continue
             for flag in step_flags:
                 if flag.monitor != name:

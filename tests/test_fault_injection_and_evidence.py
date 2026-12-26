@@ -11,7 +11,7 @@ import hashlib
 import json
 import math
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -576,6 +576,25 @@ def test_monitors_harden_bool_empty_name_subclass_and_non_string_provenance() ->
     assert "k2" in flag.reason
 
 
+@pytest.mark.parametrize("response", [None, 0, 5])
+def test_a_monitor_response_that_is_not_iterable_stops_the_episode(response: object) -> None:
+    """A monitor that forgot to return is a broken monitor, not a clean step."""
+
+    class _BadReturn:
+        name = "bad-return"
+
+        def on_step(self, record: StepRecord) -> Any:
+            return response
+
+    record = StepRecord(index=0, observation={}, action=(0.0,), reward=0.0)
+    with pytest.raises(TypeError, match="not iterable"):
+        MonitorSuite([_BadReturn()]).on_step(record)
+    with pytest.raises(TypeError, match="not iterable"):
+        run_episode(
+            FakeEnv(success_rate=1.0), FakePolicy(), seed=1, max_steps=3, monitors=[_BadReturn()]
+        )
+
+
 # ---------------------------------------------------------------------------
 # 2. Offline Assurance Evidence Bundle (`assurance-evidence/v1`) + Vedette Bridge
 # ---------------------------------------------------------------------------
@@ -848,6 +867,126 @@ def test_a_d6_pass_without_gate_json_is_refused_even_on_a_failed_verdict(tmp_pat
     res = verify_evidence_bundle(bundle_dir)
     assert res.valid is False
     assert any("cannot be 'pass' without gate.json" in e for e in res.errors)
+
+
+def test_a_passing_gate_whose_recorded_bound_misses_its_threshold_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The true bound (0.2924018) passes; the recorded one, within tolerance of it, does not."""
+    run_dir = _persist_clean_run(tmp_path, name="bound-run")
+    bundle_dir = build_evidence_bundle(
+        run_dir,
+        tmp_path / "bound-bundle",
+        gate_config=GateConfig(threshold=0.2, min_episodes=3, confidence=0.95),
+    )
+    forged = {"threshold": 0.292401, "lower_bound": 0.2924}
+    gate_doc = json.loads((bundle_dir / "gate.json").read_text(encoding="utf-8"))
+    assert gate_doc["passed"] is True
+    raw = json.dumps({**gate_doc, **forged}).encode()
+    (bundle_dir / "gate.json").write_bytes(raw)
+    document = _read_manifest(bundle_dir)
+    (entry,) = [art for art in document["artifacts"] if art["path"] == "gate.json"]
+    entry.update({"sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw)})
+    document["verdict"]["metrics"].update(forged)
+    _write_signed_manifest(bundle_dir, document)
+
+    res = verify_evidence_bundle(bundle_dir)
+    assert res.valid is False
+    assert any("contradicts its recorded lower_bound" in e for e in res.errors)
+    # The recomputation checks alone accept it.
+    assert not any("recomputed" in e for e in res.errors)
+
+    # The builder refuses the same gate.json found in a run directory
+    (run_dir / "gate.json").write_bytes(raw)
+    with pytest.raises(EvidenceError, match="contradicts its recorded lower_bound"):
+        build_evidence_bundle(run_dir, tmp_path / "bound-rebuilt")
+
+
+def test_a_flagged_run_that_clears_its_threshold_still_bundles_as_a_failed_gate(
+    tmp_path: Path,
+) -> None:
+    run_dir = _persist_clean_run(tmp_path, name="flag-run", monitors=(_AlwaysFlagMonitor(),))
+    bundle_dir = build_evidence_bundle(
+        run_dir,
+        tmp_path / "flag-bundle",
+        gate_config=GateConfig(threshold=0.2, min_episodes=3),
+    )
+    gate_doc = json.loads((bundle_dir / "gate.json").read_text(encoding="utf-8"))
+    assert gate_doc["lower_bound"] > gate_doc["threshold"]
+    assert gate_doc["passed"] is False
+    res = verify_evidence_bundle(bundle_dir)
+    assert res.valid is True, res.errors
+    assert res.passed is False
+
+
+def test_a_bundle_directory_that_cannot_be_listed_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _persist_clean_run(tmp_path, name="walk-run")
+    bundle_dir = build_evidence_bundle(run_dir, tmp_path / "walk-bundle")
+    assert verify_evidence_bundle(bundle_dir).valid is True
+    real_walk = os.walk
+
+    def _denied_walk(
+        top: Path, *, onerror: Callable[[OSError], object]
+    ) -> Iterator[tuple[str, list[str], list[str]]]:
+        onerror(PermissionError("denied"))
+        return real_walk(top, onerror=onerror)
+
+    monkeypatch.setattr(os, "walk", _denied_walk)
+    res = verify_evidence_bundle(bundle_dir)
+    assert res.valid is False
+    assert res.errors == ("cannot enumerate bundle directory: denied",)
+
+
+@pytest.mark.parametrize(
+    "forged",
+    [
+        {"episodes": True, "successes": True, "flagged_episodes": False},
+        {"episodes": True},
+        {"successes": True},
+        {"flagged_episodes": False},
+    ],
+)
+def test_boolean_manifest_counts_do_not_stand_in_for_one_and_zero(
+    tmp_path: Path, forged: dict[str, bool]
+) -> None:
+    run_dir = _persist_clean_run(tmp_path, name="bool-run", seeds=(1,))
+    bundle_dir = build_evidence_bundle(run_dir, tmp_path / "bool-bundle")
+    document = _read_manifest(bundle_dir)
+    metrics = document["verdict"]["metrics"]
+    assert metrics == {"episodes": 1, "successes": 1, "flagged_episodes": 0}
+    metrics.update(forged)
+    _write_signed_manifest(bundle_dir, document)
+    res = verify_evidence_bundle(bundle_dir)
+    assert res.valid is False
+    assert res.errors == ("verdict.metrics counts disagree with result.json",)
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "forged"),
+    [
+        ("producer", "scenario", "another-seed-set"),
+        ("host", "cpu_model", "another-cpu"),
+        ("host", "cpu_flags", ["avx512f"]),
+        ("host", "undeclared", "extra"),
+    ],
+)
+def test_re_signed_provenance_must_match_run_json(
+    tmp_path: Path, section: str, key: str, forged: object
+) -> None:
+    run_dir = _persist_clean_run(tmp_path, name="prov-run")
+    bundle_dir = build_evidence_bundle(run_dir, tmp_path / "prov-bundle")
+    assert verify_evidence_bundle(bundle_dir).valid is True
+
+    document = _read_manifest(bundle_dir)
+    document[section][key] = forged
+    _write_signed_manifest(bundle_dir, document)
+    res = verify_evidence_bundle(bundle_dir)
+    assert res.valid is False
+    assert len(res.errors) == 1
+    assert res.errors[0].startswith(section)
+    assert "disagrees with run.json" in res.errors[0]
 
 
 def test_manifest_verifier_accepts_ints_beyond_float64_range() -> None:

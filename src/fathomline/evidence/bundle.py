@@ -30,6 +30,7 @@ from fathomline.persist.rundir import (
     RUN_FILENAME,
     TRAJECTORIES_DIRNAME,
     RunDirError,
+    RunRecord,
     read_run,
 )
 from fathomline.report.load import (
@@ -209,6 +210,20 @@ def _summarize_monitors(episodes: tuple[EpisodeResult, ...]) -> dict[str, Any]:
     }
 
 
+def _run_provenance(record: RunRecord) -> tuple[str, dict[str, Any]]:
+    """The manifest's `producer.scenario` and `host`, as `run.json` declares them."""
+    host = record.host
+    host_document: dict[str, Any] = {
+        "platform": host.platform or "unknown",
+        "machine": host.machine or "unknown",
+        "python_version": host.python_version or "unknown",
+        "cpu_model": host.cpu_model,
+        "cpu_flags": list(host.cpu_flags),
+        "threading_env": dict(host.threading_env),
+    }
+    return record.seed_set.name, host_document
+
+
 def _copy_and_hash_artifact(
     src_root: Path, dst_root: Path, rel_posix: str, role: str
 ) -> dict[str, Any]:
@@ -298,6 +313,16 @@ def _validate_gate_against_result(
         errors.append(
             f"gate.json lower_bound {gate.lower_bound:.4f} disagrees with recomputed "
             f"{actual.lower_bound:.4f}"
+        )
+    # A bound within tolerance can still sit on the other side of the threshold, so the
+    # recorded numbers must support the recorded verdict too. A flag fails any bound.
+    flagged = any(ep.flags for ep in result.episodes)
+    supported = gate.lower_bound >= gate.threshold and gate.n >= gate.min_n and not flagged
+    if gate.passed != supported:
+        errors.append(
+            f"gate.json passed={gate.passed} contradicts its recorded lower_bound "
+            f"{gate.lower_bound!r}, threshold {gate.threshold!r}, n {gate.n}, min_n {gate.min_n} "
+            f"(run flagged: {flagged})"
         )
     return config, errors
 
@@ -460,7 +485,7 @@ def build_evidence_bundle(
         )
         artifacts.sort(key=lambda item: item["path"])
 
-        host = persisted.record.host
+        scenario, host = _run_provenance(persisted.record)
         manifest_body: dict[str, Any] = {
             "contract": EVIDENCE_CONTRACT,
             "bundle_schema_version": BUNDLE_SCHEMA_VERSION,
@@ -470,16 +495,9 @@ def build_evidence_bundle(
                 "system": "fathomline",
                 "version": __version__,
                 "git_sha": git_sha,
-                "scenario": persisted.record.seed_set.name,
+                "scenario": scenario,
             },
-            "host": {
-                "platform": host.platform or "unknown",
-                "machine": host.machine or "unknown",
-                "python_version": host.python_version or "unknown",
-                "cpu_model": host.cpu_model,
-                "cpu_flags": list(host.cpu_flags),
-                "threading_env": dict(host.threading_env),
-            },
+            "host": host,
             "artifacts": artifacts,
             "event_chain": compute_event_chain(events),
             "envelope_monitors": monitor_summary,
@@ -731,26 +749,29 @@ def verify_evidence_bundle(bundle_dir: Path) -> VerificationResult:
         )
 
     actual_files: set[str] = set()
-    symlink_errors: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(bundle_dir):
+    scan_errors: list[str] = []
+    # `os.walk` skips a directory it cannot list unless told otherwise, hiding what is in it.
+    walk_errors: list[OSError] = []
+    for dirpath, dirnames, filenames in os.walk(bundle_dir, onerror=walk_errors.append):
         current_dir = Path(dirpath)
         for dirname in list(dirnames):
             candidate = current_dir / dirname
             if candidate.is_symlink():
-                symlink_errors.append(f"symlink directory forbidden in bundle: {candidate}")
+                scan_errors.append(f"symlink directory forbidden in bundle: {candidate}")
                 dirnames.remove(dirname)
         for filename in filenames:
             candidate = current_dir / filename
             if candidate.is_symlink():
-                symlink_errors.append(f"symlink file forbidden in bundle: {candidate}")
+                scan_errors.append(f"symlink file forbidden in bundle: {candidate}")
                 continue
             actual_files.add(candidate.relative_to(bundle_dir).as_posix())
+    scan_errors.extend(f"cannot enumerate bundle directory: {exc}" for exc in walk_errors)
 
     manifest_path = bundle_dir / MANIFEST_FILENAME
     if MANIFEST_FILENAME not in actual_files:
         return VerificationResult(
             valid=False,
-            errors=tuple([*symlink_errors, f"missing {MANIFEST_FILENAME}"]),
+            errors=tuple([*scan_errors, f"missing {MANIFEST_FILENAME}"]),
             producer_system=None,
             run_id=None,
             bundle_sha256=None,
@@ -766,7 +787,7 @@ def verify_evidence_bundle(bundle_dir: Path) -> VerificationResult:
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         return VerificationResult(
             valid=False,
-            errors=tuple([*symlink_errors, f"{MANIFEST_FILENAME}: {exc}"]),
+            errors=tuple([*scan_errors, f"{MANIFEST_FILENAME}: {exc}"]),
             producer_system=None,
             run_id=None,
             bundle_sha256=None,
@@ -777,7 +798,7 @@ def verify_evidence_bundle(bundle_dir: Path) -> VerificationResult:
     if not isinstance(raw_manifest, dict):
         return VerificationResult(
             valid=False,
-            errors=tuple([*symlink_errors, f"{MANIFEST_FILENAME}: must be a JSON object"]),
+            errors=tuple([*scan_errors, f"{MANIFEST_FILENAME}: must be a JSON object"]),
             producer_system=None,
             run_id=None,
             bundle_sha256=None,
@@ -786,7 +807,7 @@ def verify_evidence_bundle(bundle_dir: Path) -> VerificationResult:
         )
 
     manifest_res = verify_evidence_manifest(raw_manifest)
-    errors = [*symlink_errors, *manifest_res.errors]
+    errors = [*scan_errors, *manifest_res.errors]
 
     if not manifest_res.valid:
         return VerificationResult(
@@ -895,6 +916,15 @@ def _verify_fathomline_contents(
         errors.append(f"fathomline run verification failed: {exc}")
         return
 
+    scenario, host = _run_provenance(persisted.record)
+    if manifest["producer"]["scenario"] != scenario:
+        errors.append(
+            f"producer.scenario {manifest['producer']['scenario']!r} disagrees with "
+            f"run.json {scenario!r}"
+        )
+    if manifest["host"] != host:
+        errors.append(f"host {manifest['host']!r} disagrees with run.json {host!r}")
+
     events, has_non_finite = _episode_events(persisted.result)
     recomputed_chain = compute_event_chain(events)
     if recomputed_chain != manifest["event_chain"]:
@@ -912,10 +942,11 @@ def _verify_fathomline_contents(
     successes = sum(ep.success for ep in persisted.result.episodes)
     flagged_count: int = recomputed_monitors["flagged_count"]
     metrics = verdict["metrics"]
-    if (
-        metrics.get("episodes") != n_episodes
-        or metrics.get("successes") != successes
-        or metrics.get("flagged_episodes") != flagged_count
+    counts = {"episodes": n_episodes, "successes": successes, "flagged_episodes": flagged_count}
+    # `_is_int`: JSON true and false would otherwise equal 1 and 0.
+    if any(
+        not _is_int(metrics.get(name)) or metrics[name] != expected
+        for name, expected in counts.items()
     ):
         errors.append("verdict.metrics counts disagree with result.json")
 

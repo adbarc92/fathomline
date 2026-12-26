@@ -95,10 +95,13 @@ def run_episode(
             record = StepRecord(index=index, observation=observation, action=action, reward=reward)
             for monitor in monitors:
                 step_flags = monitor.on_step(record)
-                if step_flags:
-                    if flags is None:
-                        flags = []
-                    flags.extend(step_flags)
+                # Only an empty tuple is skipped: None must reach `extend` and raise there,
+                # not read as a clean step.
+                if step_flags.__class__ is tuple and not step_flags:
+                    continue
+                if flags is None:
+                    flags = []
+                flags.extend(step_flags)
 
         sum_reward += reward
         if reward > max_reward or reward != reward:

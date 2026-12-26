@@ -499,6 +499,8 @@ def _episode_dropped(document: dict[str, object]) -> None:
         (RUN_FILENAME, _reseeded, "declares seeds"),
         (RUN_FILENAME, _set_in("seed_set", "digest", "0" * 64), "but the record says"),
         (RUN_FILENAME, _set("episode_durations", [1.0]), "1 episode durations for 3 episodes"),
+        (RUN_FILENAME, _set("episode_durations", [10**309, 1.0, 1.0]), "malformed run record"),
+        (RUN_FILENAME, _set("episode_durations", [math.inf, 1.0, 1.0]), "finite numbers"),
         (f"{TRAJECTORIES_DIRNAME}/1000.json", _first_action_nudged, "the actions hash to"),
         (f"{TRAJECTORIES_DIRNAME}/1000.json", _set("seed", 1001), "of seed 1001"),
         (f"{TRAJECTORIES_DIRNAME}/1000.json", _set("actions", ["00" * 8]), "got 1 of seed 1000"),
