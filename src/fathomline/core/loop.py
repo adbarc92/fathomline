@@ -21,21 +21,26 @@ from fathomline.core.types import Action, EpisodeResult, Flag, RunManifest, RunR
 
 
 @functools.cache
-def _packer(length: int) -> Callable[..., bytes]:
+def _packer_into(length: int) -> Callable[..., None]:
     # Length-prefixed so two different step boundaries cannot hash alike.
-    return struct.Struct(f"<I{length}d").pack
-
-
-def _update(digest: hashlib._Hash, action: Action) -> None:
-    length = len(action)
-    digest.update(_packer(length)(length, *action))
+    return struct.Struct(f"<I{length}d").pack_into
 
 
 def action_hash(actions: Iterable[Action]) -> str:
     """The action-trajectory hash `run_episode` records, recomputed from the actions."""
     digest = hashlib.sha256()
+    update = digest.update
+    last_len = -1
+    buf = bytearray()
+    pack_into: Callable[..., None] = _packer_into(0)
     for action in actions:
-        _update(digest, action)
+        length = len(action)
+        if length != last_len:
+            last_len = length
+            buf = bytearray(4 + 8 * length)
+            pack_into = _packer_into(length)
+        pack_into(buf, 0, length, *action)
+        update(buf)
     return digest.hexdigest()
 
 
@@ -52,26 +57,36 @@ def run_episode(
 
     If `actions` is given, every action taken is appended to it, in order.
     """
-    if max_steps < 1:
+    if type(seed) is bool:
+        raise ValueError(f"seed must be an integer, got {seed!r}")
+    if type(max_steps) is bool or max_steps < 1:
         raise ValueError(f"max_steps must be at least 1, got {max_steps}")
 
     observation = env.reset(seed)
     policy.reset(seed)
 
     digest = hashlib.sha256()
-    flags: list[Flag] = []
+    flags: list[Flag] | None = None
     sum_reward = 0.0
     max_reward = float("-inf")
     success = False
     steps = 0
     # Bound once: this loop runs every step of every episode.
     act, step, update = policy.act, env.step, digest.update
+    last_len = -1
+    buf = bytearray()
+    pack_into: Callable[..., None] = _packer_into(0)
 
     for index in range(max_steps):
         action = act(observation)
         transition = step(action)
         length = len(action)
-        update(_packer(length)(length, *action))
+        if length != last_len:
+            last_len = length
+            buf = bytearray(4 + 8 * length)
+            pack_into = _packer_into(length)
+        pack_into(buf, 0, length, *action)
+        update(buf)
         if actions is not None:
             actions.append(action)
 
@@ -79,10 +94,17 @@ def run_episode(
         if monitors:
             record = StepRecord(index=index, observation=observation, action=action, reward=reward)
             for monitor in monitors:
-                flags.extend(monitor.on_step(record))
+                step_flags = monitor.on_step(record)
+                # Only an empty tuple is skipped: None must reach `extend` and raise there,
+                # not read as a clean step.
+                if step_flags.__class__ is tuple and not step_flags:
+                    continue
+                if flags is None:
+                    flags = []
+                flags.extend(step_flags)
 
         sum_reward += reward
-        if reward > max_reward:
+        if reward > max_reward or reward != reward:
             max_reward = reward
         steps = index + 1
         if transition.done:
@@ -97,7 +119,7 @@ def run_episode(
         sum_reward=sum_reward,
         max_reward=max_reward,
         action_hash=digest.hexdigest(),
-        flags=tuple(flags),
+        flags=() if flags is None else tuple(flags),
     )
 
 
@@ -128,8 +150,10 @@ def run_sweep(
     """
     if not seeds:
         raise ValueError("a sweep needs at least one seed")
-    repeated = sorted(seed for seed, count in Counter(seeds).items() if count > 1)
-    if repeated:
+    if bool in set(map(type, seeds)):
+        raise ValueError("seeds must be integers, not booleans")
+    if len(set(seeds)) != len(seeds):
+        repeated = sorted(seed for seed, count in Counter(seeds).items() if count > 1)
         raise ValueError(f"seeds must be unique; repeated: {', '.join(map(str, repeated))}")
 
     episodes: list[EpisodeResult] = []

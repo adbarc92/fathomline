@@ -32,6 +32,7 @@ from fathomline.core.types import (
     RunResult,
     Transition,
 )
+from fathomline.evidence import build_evidence_bundle, verify_evidence_bundle
 from fathomline.fakes import FakeEnv, FakePolicy
 from fathomline.gates.clopper_pearson import clopper_pearson_lower
 from fathomline.gates.gate import GateConfig, evaluate
@@ -53,13 +54,14 @@ from fathomline.persist.lock import SeedSet, load_lock, seed_digest
 from fathomline.persist.rundir import read_run, write_run
 from fathomline.report.markdown import render_markdown
 
-# Regression ceilings (median ms) — ratcheted to ~2.5x-3x above verified post-audit floor.
+# Regression ceilings (median ms) — ratcheted ~2.5x-3x above verified Wave 3 post-audit floor.
 CEILINGS_MS: dict[str, float] = {
-    "clopper_pearson_scale": 20.0,
+    "clopper_pearson_scale": 8.0,
     "sweep_unique_seeds_scale": 90.0,
     "monitored_sweep_hotloop": 650.0,
-    "schema_and_persist_roundtrip": 1_600.0,
-    "report_and_gate_pipeline": 16.0,
+    "schema_and_persist_roundtrip": 1_100.0,
+    "report_and_gate_pipeline": 14.0,
+    "evidence_bundle_roundtrip": 2_400.0,
 }
 
 CEILINGS_PEAK_KIB: dict[str, float] = {
@@ -67,7 +69,8 @@ CEILINGS_PEAK_KIB: dict[str, float] = {
     "sweep_unique_seeds_scale": 3_000.0,
     "monitored_sweep_hotloop": 28_000.0,
     "schema_and_persist_roundtrip": 16_000.0,
-    "report_and_gate_pipeline": 2_000.0,
+    "report_and_gate_pipeline": 1_200.0,
+    "evidence_bundle_roundtrip": 16_000.0,
 }
 
 
@@ -405,6 +408,66 @@ def _bench_report_and_gate() -> BenchResult:
     )
 
 
+def _bench_evidence_bundle() -> BenchResult:
+    # 50 episodes x 100 steps packaged into an offline assurance-evidence/v1 bundle and verified
+    n_episodes = 50
+    horizon = 100
+    seeds = tuple(range(3_000, 3_000 + n_episodes))
+    sweep: Sweep = run_sweep(
+        _BenchEnv(horizon=horizon),
+        _BenchPolicy(),
+        seeds=seeds,
+        max_steps=horizon,
+    )
+    seed_set_obj = SeedSet(name="evidence-50", seeds=seeds, description="evidence perf benchmark")
+    host = Host(
+        platform="bench-platform",
+        machine="x86_64",
+        cpu_model="bench-cpu",
+        cpu_flags=("avx", "avx2"),
+        logical_cpus=8,
+        usable_cpus=8,
+        python_version="3.12.10",
+        threading_env={"OMP_NUM_THREADS": "2"},
+        torch=None,
+    )
+    gate_cfg = GateConfig(threshold=0.5, min_episodes=n_episodes)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run_dir = write_run(
+            Path(tmp) / "source-run",
+            sweep,
+            seed_set=seed_set_obj,
+            host=host,
+            started_at="2026-12-25T00:00:00Z",
+            argv=("sweep", "--seed-set", "evidence-50"),
+        )
+        counter = 0
+
+        def run() -> None:
+            nonlocal counter
+            counter += 1
+            out_dir = Path(tmp) / f"bundle-{counter}"
+            build_evidence_bundle(
+                run_dir,
+                out_dir,
+                run_id=f"bench-evidence-{counter}",
+                gate_config=gate_cfg,
+                created_at="2026-12-25T15:00:00Z",
+            )
+            verified = verify_evidence_bundle(out_dir)
+            assert verified.valid is True, verified.errors
+            assert verified.admissible is True
+
+        return _time_workload(
+            "evidence_bundle_roundtrip",
+            run,
+            work_units=n_episodes,
+            unit="episodes/s",
+            rounds=5,
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fathomline whole-pipeline stress benchmark.")
     parser.add_argument("--json", action="store_true", dest="as_json")
@@ -416,6 +479,7 @@ def main(argv: list[str] | None = None) -> int:
         _bench_monitored_sweep(),
         _bench_schema_and_persist(),
         _bench_report_and_gate(),
+        _bench_evidence_bundle(),
     ]
 
     failures: list[str] = []

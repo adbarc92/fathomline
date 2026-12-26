@@ -475,6 +475,12 @@ def _first_action_nudged(document: dict[str, object]) -> None:
     actions[0] = raw.hex()
 
 
+def _last_action_dropped(document: dict[str, object]) -> None:
+    actions = document["actions"]
+    assert isinstance(actions, list)
+    del actions[-1]
+
+
 def _episode_dropped(document: dict[str, object]) -> None:
     """A result whose episodes no longer match its own manifest."""
     episodes = document["episodes"]
@@ -493,6 +499,8 @@ def _episode_dropped(document: dict[str, object]) -> None:
         (RUN_FILENAME, _reseeded, "declares seeds"),
         (RUN_FILENAME, _set_in("seed_set", "digest", "0" * 64), "but the record says"),
         (RUN_FILENAME, _set("episode_durations", [1.0]), "1 episode durations for 3 episodes"),
+        (RUN_FILENAME, _set("episode_durations", [10**309, 1.0, 1.0]), "malformed run record"),
+        (RUN_FILENAME, _set("episode_durations", [math.inf, 1.0, 1.0]), "finite numbers"),
         (f"{TRAJECTORIES_DIRNAME}/1000.json", _first_action_nudged, "the actions hash to"),
         (f"{TRAJECTORIES_DIRNAME}/1000.json", _set("seed", 1001), "of seed 1001"),
         (f"{TRAJECTORIES_DIRNAME}/1000.json", _set("actions", ["00" * 8]), "got 1 of seed 1000"),
@@ -559,6 +567,20 @@ def test_a_missing_trajectory_is_refused(tmp_path: Path) -> None:
     (run_dir / TRAJECTORIES_DIRNAME / "1001.json").unlink()
     with pytest.raises(RunDirError, match="cannot read"):
         read_run(run_dir)
+
+
+def test_a_trajectories_directory_that_cannot_be_listed_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _write(tmp_path / "run")
+
+    def denied(_path: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "scandir", denied)
+    with pytest.raises(RunDirError, match=r"cannot list .*Permission denied") as excinfo:
+        read_run(run_dir)
+    assert isinstance(excinfo.value.__cause__, PermissionError)
 
 
 @pytest.mark.parametrize(
@@ -667,3 +689,96 @@ def test_first_divergence_locates_the_step() -> None:
     divergence = first_divergence([(math.nan,)], [(NEGATIVE_NAN,)])
     assert divergence is not None
     assert divergence.step == 0
+    # +0.0 and -0.0 hash differently, so they diverge in either order.
+    assert first_divergence([(0.0,)], [(-0.0,)]) == Divergence(step=0, max_abs_diff=0.0)
+    assert first_divergence([(-0.0,)], [(0.0,)]) == Divergence(step=0, max_abs_diff=0.0)
+
+
+def test_write_run_rejects_empty_or_duplicate_seeds_before_staging(tmp_path: Path) -> None:
+    base = _sweep((1,))
+    empty_manifest = dataclasses.replace(base.result.manifest, seeds=())
+    empty_result = dataclasses.replace(base.result, manifest=empty_manifest, episodes=())
+    empty_sweep = dataclasses.replace(base, result=empty_result, trajectories=(), durations=())
+    empty_dir = tmp_path / "empty"
+    with pytest.raises(RunDirError, match="non-empty and unique"):
+        write_run(
+            empty_dir,
+            empty_sweep,
+            seed_set=SeedSet(name="empty", seeds=(), description="empty"),
+            host=HOST,
+            started_at="2026-01-01T00:00:00Z",
+            argv=("sweep",),
+        )
+    assert not empty_dir.with_name(".empty.partial").exists()
+
+    ep0 = base.result.episodes[0]
+    dup_manifest = dataclasses.replace(base.result.manifest, seeds=(1, 1))
+    dup_result = dataclasses.replace(base.result, manifest=dup_manifest, episodes=(ep0, ep0))
+    dup_sweep = dataclasses.replace(
+        base,
+        result=dup_result,
+        trajectories=(base.trajectories[0], base.trajectories[0]),
+        durations=(0.1, 0.1),
+    )
+    dup_dir = tmp_path / "dup"
+    with pytest.raises(RunDirError, match="non-empty and unique"):
+        write_run(
+            dup_dir,
+            dup_sweep,
+            seed_set=SeedSet(name="dup", seeds=(1, 1), description="dup"),
+            host=HOST,
+            started_at="2026-01-01T00:00:00Z",
+            argv=("sweep",),
+        )
+    assert not dup_dir.with_name(".dup.partial").exists()
+
+
+def test_mixed_dimension_and_whitespace_hex_trajectories_roundtrip(tmp_path: Path) -> None:
+    """Mixed action widths and whitespace-separated hex fall back cleanly to per-action codec."""
+
+    class _MixedPolicy:
+        ref = FakePolicy.ref
+
+        def __init__(self) -> None:
+            self._step = 0
+
+        def reset(self, seed: int) -> None:
+            del seed
+            self._step = 0
+
+        def act(self, observation: object) -> tuple[float, ...]:
+            del observation
+            self._step += 1
+            return (0.25,) if self._step % 2 else (0.25, -0.5)
+
+    sweep = run_sweep(
+        FakeEnv(success_rate=1.0, horizon=3), _MixedPolicy(), seeds=SEEDS, max_steps=3
+    )
+    run_dir = _write(tmp_path / "mixed", sweep)
+    persisted = read_run(run_dir)
+    assert persisted.trajectories == sweep.trajectories
+    undecoded = read_run(run_dir, decode_trajectories=False)
+    assert undecoded.result == sweep.result
+    assert undecoded.trajectories == ((),) * len(SEEDS)
+
+    # Also test uniform-length padded hex fallback with a valid 1-dim sweep.
+    sweep2 = run_sweep(FakeEnv(success_rate=1.0, horizon=2), FakePolicy(), seeds=SEEDS, max_steps=2)
+    run_dir2 = _write(tmp_path / "padded", sweep2)
+    traj_path2 = run_dir2 / TRAJECTORIES_DIRNAME / f"{SEEDS[0]}.json"
+    doc2 = json.loads(traj_path2.read_text(encoding="utf-8"))
+    doc2["actions"] = [f"{a[:8]}  {a[8:]}{' ' * 14}" for a in doc2["actions"]]
+    traj_path2.write_text(json.dumps(doc2) + "\n", encoding="utf-8")
+    assert read_run(run_dir2).trajectories == sweep2.trajectories
+    assert read_run(run_dir2, decode_trajectories=False).trajectories == ((),) * len(SEEDS)
+
+    # Skipping the decode does not skip validation: count and hash are still checked.
+    mixed_name = f"{TRAJECTORIES_DIRNAME}/{SEEDS[0]}.json"
+    mixed_path = run_dir / mixed_name
+    original = mixed_path.read_bytes()
+    _tamper(run_dir, mixed_name, _first_action_nudged)
+    with pytest.raises(RunDirError, match="the actions hash to"):
+        read_run(run_dir, decode_trajectories=False)
+    mixed_path.write_bytes(original)
+    _tamper(run_dir, mixed_name, _last_action_dropped)
+    with pytest.raises(RunDirError, match=f"expected 3 actions of seed {SEEDS[0]}, got 2"):
+        read_run(run_dir, decode_trajectories=False)

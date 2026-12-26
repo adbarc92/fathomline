@@ -13,6 +13,8 @@ from collections.abc import Collection, Sequence
 
 from fathomline.core.types import Flag, StepRecord
 
+_MISSING = object()
+
 
 class InstructionSet:
     """Flags any step whose observed instruction is not, exactly, a declared one.
@@ -42,12 +44,16 @@ class InstructionSet:
         return self._name
 
     def on_step(self, record: StepRecord) -> Sequence[Flag]:
-        if self._key not in record.observation:
+        value = record.observation.get(self._key, _MISSING)
+        if value is _MISSING:
             raise ValueError(
                 f"monitor {self._name!r} reads the instruction from {self._key!r}, "
                 f"which step {record.index}'s observation does not have"
             )
-        instructions = _instructions(record.observation[self._key])
+        # Single-string fast path: zero tuple/generator allocations on clean steps.
+        if type(value) is str and value in self._declared:
+            return ()
+        instructions = _instructions(value)
         if not instructions:
             raise ValueError(f"step {record.index} carries no instruction under {self._key!r}")
         if all(text in self._declared for text in instructions):

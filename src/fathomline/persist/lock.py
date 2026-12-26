@@ -37,7 +37,7 @@ class LockError(ValueError):
 
 def seed_digest(seeds: Sequence[int]) -> str:
     """SHA-256 of the seeds in order. Order is part of the declaration: it is run order."""
-    return hashlib.sha256(",".join(str(seed) for seed in seeds).encode()).hexdigest()
+    return hashlib.sha256(",".join(map(str, seeds)).encode()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +63,7 @@ def load_lock(path: Path) -> dict[str, SeedSet]:
         raise LockError(f"{path}: not valid TOML: {exc}") from exc
 
     version = document.get("version")
-    if version != LOCK_VERSION:
+    if isinstance(version, bool) or version != LOCK_VERSION:
         raise LockError(f"{path}: unsupported version {version!r}; expected {LOCK_VERSION}")
     sets = document.get("seed_sets")
     if not isinstance(sets, dict) or not sets:
@@ -105,7 +105,7 @@ def _seeds(where: str, entry: Mapping[str, Any]) -> tuple[int, ...]:
     if not all(isinstance(seed, int) and not isinstance(seed, bool) for seed in seeds):
         raise LockError(f"{where}: every seed must be an integer")
     # A repeated seed would count one episode twice toward a gate's n.
-    repeated = sorted(seed for seed, count in Counter(seeds).items() if count > 1)
-    if repeated:
+    if len(set(seeds)) != len(seeds):
+        repeated = sorted(seed for seed, count in Counter(seeds).items() if count > 1)
         raise LockError(f"{where}: repeated seeds {repeated}")
     return tuple(seeds)

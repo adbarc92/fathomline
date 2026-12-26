@@ -28,11 +28,13 @@ class ActionBound:
     """
 
     def __init__(self, *, limit: float, dims: Sequence[int], name: str = "action-bound") -> None:
-        if not (math.isfinite(limit) and limit > 0.0):
+        if isinstance(limit, bool) or not (math.isfinite(limit) and limit > 0.0):
             raise ValueError(f"limit must be a positive finite number, got {limit}")
         if not dims:
             # A monitor that checks nothing never flags, which reads like a clean run.
             raise ValueError("an ActionBound needs at least one dimension")
+        if any(isinstance(dim, bool) for dim in dims):
+            raise ValueError("dimensions must be integers, not booleans")
         negative = [dim for dim in dims if dim < 0]
         if negative:
             # Python would read -1 as "the last dimension", silently.
@@ -41,6 +43,7 @@ class ActionBound:
         if repeated:
             raise ValueError(f"dimensions must be unique; repeated: {repeated}")
         self._limit = limit
+        self._neg_limit = -limit
         self._dims = tuple(dims)
         self._highest = max(self._dims)
         self._name = name
@@ -58,10 +61,16 @@ class ActionBound:
                 f"but step {record.index} has an action of length {len(action)}"
             )
         limit = self._limit
-        # Clean steps are the common case: check them without building a list.
-        if all(abs(action[dim]) <= limit for dim in self._dims):
+        neg_limit = self._neg_limit
+        # Clean steps are the common case: avoid generator frames and `abs()` calls.
+        for dim in self._dims:
+            if not neg_limit <= action[dim] <= limit:
+                break
+        else:
             return ()
-        outside = [(dim, action[dim]) for dim in self._dims if not abs(action[dim]) <= limit]
+        outside = [
+            (dim, action[dim]) for dim in self._dims if not neg_limit <= action[dim] <= limit
+        ]
         values = ", ".join(f"dim {dim} = {value!r}" for dim, value in outside)
         return [
             Flag(

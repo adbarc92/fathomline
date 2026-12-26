@@ -55,7 +55,26 @@ def test_the_digest_ignores_the_hub_download_metadata(tmp_path: Path) -> None:
     with_metadata = pins.tree_digest(
         _tree(tmp_path / "b", {"x.xml": b"1", ".cache/huggingface/x.xml.metadata": b"etag"})
     )
-    assert clean == with_metadata
+    with_root_cache_file = pins.tree_digest(
+        _tree(tmp_path / "c", {"x.xml": b"1", ".cache": b"bookkeeping"})
+    )
+    assert clean == with_metadata == with_root_cache_file
+
+
+def test_the_digest_skips_non_regular_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean = pins.tree_digest(_tree(tmp_path / "a", {"x.xml": b"1"}))
+    root_b = _tree(tmp_path / "b", {"x.xml": b"1", "ghost.link": b"ignored"})
+    real_is_file = Path.is_file
+
+    def fake_is_file(self: Path) -> bool:
+        if self.name == "ghost.link":
+            return False
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", fake_is_file)
+    assert pins.tree_digest(root_b) == clean
 
 
 def test_an_empty_directory_has_no_digest(tmp_path: Path) -> None:

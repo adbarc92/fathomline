@@ -9,6 +9,7 @@ claim as "this could not be read".
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,9 @@ RESULT_FILENAME = "result.json"
 GATE_FILENAME = "gate.json"
 GATE_SCHEMA_VERSION = 1
 
+#: The confidence of a `gate.json` that predates the field: the `GateConfig` default.
+DEFAULT_GATE_CONFIDENCE = 0.95
+
 
 class ReportError(ValueError):
     """The run directory holds nothing this version can report on."""
@@ -40,9 +44,16 @@ class GateVerdict:
     min_n: int
     threshold: float
     lower_bound: float
+    confidence: float = DEFAULT_GATE_CONFIDENCE
+
+
+def _refuse_symlink(path: Path) -> None:
+    if path.is_symlink():
+        raise ReportError(f"{path}: symlinks are forbidden")
 
 
 def load_run(run_dir: Path) -> RunResult:
+    _refuse_symlink(run_dir)
     path = run_dir / RESULT_FILENAME
     document = _read_object(path)
     try:
@@ -56,12 +67,14 @@ def load_run(run_dir: Path) -> RunResult:
 
 
 def load_gate(run_dir: Path) -> GateVerdict | None:
+    _refuse_symlink(run_dir)
     path = run_dir / GATE_FILENAME
+    _refuse_symlink(path)
     if not path.exists():
         return None
     document = _read_object(path)
     version = document.get("schema_version")
-    if version != GATE_SCHEMA_VERSION:
+    if isinstance(version, bool) or version != GATE_SCHEMA_VERSION:
         raise ReportError(
             f"{path}: unsupported schema_version {version!r}; expected {GATE_SCHEMA_VERSION}"
         )
@@ -72,10 +85,12 @@ def load_gate(run_dir: Path) -> GateVerdict | None:
         min_n=_int(path, document, "min_n"),
         threshold=_number(path, document, "threshold"),
         lower_bound=_number(path, document, "lower_bound"),
+        confidence=_confidence(path, document),
     )
 
 
 def _read_object(path: Path) -> Mapping[str, Any]:
+    _refuse_symlink(path)
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -114,6 +129,20 @@ def _number(path: Path, document: Mapping[str, Any], name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ReportError(f"{path}: {name!r} must be a number, got {value!r}")
     try:
-        return float(value)
+        numeric = float(value)
     except OverflowError as exc:  # A JSON integer can exceed every float64.
         raise ReportError(f"{path}: {name!r} is too large for a float") from exc
+    if not math.isfinite(numeric):
+        raise ReportError(f"{path}: {name} must be finite, got {value!r}")
+    return numeric
+
+
+def _confidence(path: Path, document: Mapping[str, Any]) -> float:
+    # Only an absent field takes the default: an explicit null is malformed.
+    if "confidence" not in document:
+        return DEFAULT_GATE_CONFIDENCE
+    value = document["confidence"]
+    # The range check also refuses NaN and the infinities.
+    if not isinstance(value, float) or not 0.0 < value < 1.0:
+        raise ReportError(f"{path}: confidence must be a float in (0.0, 1.0), got {value!r}")
+    return value

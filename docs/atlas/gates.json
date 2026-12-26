@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "gates": [
+    {
+      "id": "persist-determinism.G1",
+      "form": "persist-determinism",
+      "guards": ["I1", "I2", "I3"],
+      "check": "pytest tests/test_persist.py tests/test_determinism.py tests/test_reproduce.py -q",
+      "where": ["commit", "ci", "session-stop"],
+      "mode": "shadow",
+      "fixHint": "Keep little-endian IEEE-754 float64 action encoding, atomic staging verification, and week2-run compatibility intact.",
+      "timeoutMs": 60000,
+      "since": "2026-12-24"
+    },
+    {
+      "id": "statistical-gate.G1",
+      "form": "statistical-gate",
+      "guards": ["I1", "I2", "I3"],
+      "check": "pytest tests/test_gates.py -q",
+      "where": ["commit", "ci", "session-stop"],
+      "mode": "shadow",
+      "fixHint": "Shade Clopper-Pearson lower bounds downward by _MARGIN, keep exact rational tail <= (1-conf)/2, and fail closed on flagged or undersized runs.",
+      "timeoutMs": 60000,
+      "since": "2026-12-24"
+    },
+    {
+      "id": "monitor-envelope.G1",
+      "form": "monitor-envelope",
+      "guards": ["I1", "I2", "I3"],
+      "check": "pytest tests/test_monitors.py tests/test_monitor_action_bound.py tests/test_monitor_instruction.py tests/test_monitor_observation_shift.py tests/test_monitor_provenance.py tests/test_lerobot_pins.py -q",
+      "where": ["commit", "ci", "session-stop"],
+      "mode": "shadow",
+      "fixHint": "Flag NaN/infinity in ActionBound and FrameBand, enforce MonitorSuite attribution, and keep Hub pin tree digests intact.",
+      "timeoutMs": 60000,
+      "since": "2026-12-24"
+    },
+    {
+      "id": "evidence-bundle.G1",
+      "form": "evidence-bundle",
+      "guards": ["I1", "I2", "I3"],
+      "check": "pytest tests/test_fault_injection_and_evidence.py -q",
+      "where": ["commit", "ci", "session-stop"],
+      "mode": "shadow",
+      "fixHint": "Keep assurance-evidence/v1 bundle_sha256 verification, symlink/traversal rejection, event-chain checks, and fail-closed verdicts intact.",
+      "timeoutMs": 60000,
+      "since": "2026-12-25"
+    }
+  ]
+}

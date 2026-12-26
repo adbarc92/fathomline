@@ -1,10 +1,11 @@
 """Command-line entry point.
 
-`eval`, `sweep`, `gate`, `report`, and `reproduce` wire the harness end to end:
-`eval` and `sweep` run the pinned LeRobot fixture (D1) under its declared D10
-monitors; `gate` judges a persisted result; `report` renders Markdown with no
-re-run; `reproduce` re-runs a persisted run directory and verifies bit-exact
-reproduction.
+`eval`, `sweep`, `gate`, `report`, `reproduce`, `bundle`, and `verify-bundle`
+wire the harness end to end: `eval` and `sweep` run the pinned LeRobot fixture
+(D1) under its declared D10 monitors; `gate` judges a persisted result; `report`
+renders Markdown with no re-run; `reproduce` verifies bit-exact reproduction;
+`bundle` and `verify-bundle` emit and verify offline `assurance-evidence/v1`
+bundles shared with Vedette.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from pathlib import Path
 
 from fathomline import __version__
 from fathomline.core import Env, Monitor, Policy, RunManifest, RunResult, run_episode, to_document
+from fathomline.evidence import command as evidence_command
 from fathomline.gates import command as gate_command
 from fathomline.monitors import flagged_episodes
 from fathomline.persist import command as sweep_command
@@ -43,6 +45,8 @@ COMMANDS = {
     "gate": "pass or fail a persisted run against a declared threshold and minimum n",
     "report": "render a Markdown report from a persisted run directory",
     "reproduce": "re-run a persisted result and verify bit-exact reproduction",
+    "bundle": "package a persisted run into an offline assurance-evidence/v1 bundle",
+    "verify-bundle": "verify an offline assurance-evidence/v1 bundle fail-closed",
 }
 
 
@@ -70,6 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
     gate_command.add_arguments(subparsers["gate"])
     sweep_command.add_arguments(subparsers["sweep"])
     reproduce_command.add_arguments(subparsers["reproduce"])
+    evidence_command.add_bundle_arguments(subparsers["bundle"])
+    evidence_command.add_verify_arguments(subparsers["verify-bundle"])
     subparsers["report"].add_argument(
         "run_dir", type=Path, help=f"a run directory holding {RESULT_FILENAME}"
     )
@@ -163,6 +169,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "report":
         return _report(args.run_dir)
+
+    if args.command == "bundle":
+        return evidence_command.run_bundle(args)
+
+    if args.command == "verify-bundle":
+        return evidence_command.run_verify(args)
 
     return reproduce_command.run(
         args,

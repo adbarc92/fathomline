@@ -78,6 +78,7 @@ def test_the_fixture_suite_flags_any_other_instruction(
 @pytest.mark.parametrize("task", [[TASK_0], (TASK_0,), TASK_0])
 def test_a_declared_instruction_is_not_flagged(task: object) -> None:
     assert list(_monitor().on_step(_record(task))) == []
+    assert len(_monitor().on_step(_record(PARAPHRASE))) == 1
 
 
 @pytest.mark.parametrize(

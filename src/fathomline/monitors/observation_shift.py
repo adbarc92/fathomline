@@ -18,6 +18,8 @@ from collections.abc import Callable, Mapping, Sequence
 
 from fathomline.core.types import Flag, Observation, StepRecord
 
+_MISSING = object()
+
 
 class FrameBand:
     """Flags any step whose frame statistics leave their declared bands.
@@ -38,7 +40,11 @@ class FrameBand:
         if not bands:
             raise ValueError("a FrameBand needs at least one band")
         for stat, (low, high) in bands.items():
-            if not (math.isfinite(low) and math.isfinite(high) and low < high):
+            if (
+                isinstance(low, bool)
+                or isinstance(high, bool)
+                or not (math.isfinite(low) and math.isfinite(high) and low < high)
+            ):
                 raise ValueError(
                     f"band for {stat} must be finite with low < high, got {(low, high)}"
                 )
@@ -55,17 +61,25 @@ class FrameBand:
         # Allocated on the first value outside its band only: almost every step is clean.
         outside: list[str] | None = None
         for stat, (low, high) in self._items:
-            if stat not in stats:
+            raw = stats.get(stat, _MISSING)
+            raw_type = type(raw)
+            if (
+                raw_type is float
+                or raw_type is int
+                or (isinstance(raw, int | float) and not isinstance(raw, bool))
+            ):
+                if not low <= raw <= high:  # type: ignore[operator]
+                    if outside is None:
+                        outside = []
+                    # Exact values: rounded, a value just outside would read as on the edge.
+                    outside.append(f"{stat} = {raw!r} not in [{low!r}, {high!r}]")
+            elif raw is _MISSING:
                 raise ValueError(
                     f"monitor {self._name!r} holds {stat} to a band, but the extractor "
                     f"returned no {stat} for step {record.index}"
                 )
-            value = stats[stat]
-            if not low <= value <= high:
-                if outside is None:
-                    outside = []
-                # Exact values: rounded, a value just outside would read as on the edge.
-                outside.append(f"{stat} = {value!r} not in [{low!r}, {high!r}]")
+            else:
+                raise TypeError(f"monitor {self._name!r} requires numeric {stat}, got {raw!r}")
         if outside is None:
             return ()
         return [

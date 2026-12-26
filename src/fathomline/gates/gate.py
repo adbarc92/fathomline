@@ -33,12 +33,12 @@ class GateConfig:
 
     def __post_init__(self) -> None:
         # 0 would be a gate the bound can never fail, and 1 one it can never pass.
-        if not 0.0 < self.threshold < 1.0:
+        if isinstance(self.threshold, bool) or not 0.0 < self.threshold < 1.0:
             raise ValueError(f"threshold must be in (0, 1), got {self.threshold}")
-        if self.min_episodes < 1:
+        if isinstance(self.min_episodes, bool) or self.min_episodes < 1:
             raise ValueError(f"min_episodes must be at least 1, got {self.min_episodes}")
         # D6 fixes the statistic at 95%. A weaker gate would be a D6 amendment, not a setting.
-        if not 0.95 <= self.confidence < 1.0:
+        if isinstance(self.confidence, bool) or not 0.95 <= self.confidence < 1.0:
             raise ValueError(
                 f"confidence must be at least 0.95 (ruling D6) and below 1, got {self.confidence}"
             )

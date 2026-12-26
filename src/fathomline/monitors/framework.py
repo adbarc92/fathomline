@@ -39,10 +39,14 @@ class MonitorSuite:
             # would read exactly like a run that was looked at and was clean.
             raise ValueError("a MonitorSuite needs at least one monitor")
         names = [monitor.name for monitor in monitors]
+        if any(not name or not name.strip() for name in names):
+            raise ValueError("monitor names must be non-empty")
         duplicates = sorted(name for name, count in Counter(names).items() if count > 1)
         if duplicates:
             raise ValueError(f"monitor names must be unique; repeated: {', '.join(duplicates)}")
-        self._named = tuple(zip(monitors, names, strict=True))
+        self._named = tuple(
+            (monitor.on_step, name) for monitor, name in zip(monitors, names, strict=True)
+        )
         self._name = f"suite[{','.join(names)}]"
 
     @property
@@ -53,8 +57,13 @@ class MonitorSuite:
         # Allocated on the first flag only: almost every step is clean.
         flags: list[Flag] | None = None
         index = record.index
-        for monitor, name in self._named:
-            for flag in monitor.on_step(record):
+        for on_step, name in self._named:
+            step_flags = on_step(record)
+            # Only an empty tuple is skipped: None must reach the loop below and raise there,
+            # not read as a clean step.
+            if step_flags.__class__ is tuple and not step_flags:
+                continue
+            for flag in step_flags:
                 if flag.monitor != name:
                     raise MonitorContractError(
                         f"monitor {name!r} returned a flag attributed to {flag.monitor!r}"
