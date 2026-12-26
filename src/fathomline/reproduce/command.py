@@ -245,7 +245,9 @@ def run(
     if published_gate is not None:
         try:
             gate_config = GateConfig(
-                threshold=published_gate.threshold, min_episodes=published_gate.min_n
+                threshold=published_gate.threshold,
+                min_episodes=published_gate.min_n,
+                confidence=published_gate.confidence,
             )
         except ValueError as exc:
             print(

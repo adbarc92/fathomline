@@ -26,6 +26,9 @@ RESULT_FILENAME = "result.json"
 GATE_FILENAME = "gate.json"
 GATE_SCHEMA_VERSION = 1
 
+#: The confidence of a `gate.json` that predates the field: the `GateConfig` default.
+DEFAULT_GATE_CONFIDENCE = 0.95
+
 
 class ReportError(ValueError):
     """The run directory holds nothing this version can report on."""
@@ -41,6 +44,7 @@ class GateVerdict:
     min_n: int
     threshold: float
     lower_bound: float
+    confidence: float = DEFAULT_GATE_CONFIDENCE
 
 
 def _refuse_symlink(path: Path) -> None:
@@ -81,6 +85,7 @@ def load_gate(run_dir: Path) -> GateVerdict | None:
         min_n=_int(path, document, "min_n"),
         threshold=_number(path, document, "threshold"),
         lower_bound=_number(path, document, "lower_bound"),
+        confidence=_confidence(path, document),
     )
 
 
@@ -130,3 +135,14 @@ def _number(path: Path, document: Mapping[str, Any], name: str) -> float:
     if not math.isfinite(numeric):
         raise ReportError(f"{path}: {name} must be finite, got {value!r}")
     return numeric
+
+
+def _confidence(path: Path, document: Mapping[str, Any]) -> float:
+    # Only an absent field takes the default: an explicit null is malformed.
+    if "confidence" not in document:
+        return DEFAULT_GATE_CONFIDENCE
+    value = document["confidence"]
+    # The range check also refuses NaN and the infinities.
+    if not isinstance(value, float) or not 0.0 < value < 1.0:
+        raise ReportError(f"{path}: confidence must be a float in (0.0, 1.0), got {value!r}")
+    return value

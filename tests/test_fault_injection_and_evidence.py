@@ -998,6 +998,44 @@ def test_manifest_verifier_accepts_ints_beyond_float64_range() -> None:
     assert res.valid is True, res.errors
 
 
+@pytest.mark.parametrize("field", ["contract", "host", "metrics", "undeclared"])
+def test_an_excessively_nested_manifest_is_refused_not_a_crash(field: str) -> None:
+    nested: list[Any] = []
+    for _ in range(2000):
+        nested = [nested]
+    document = _valid_manifest()
+    if field == "host":
+        document["host"]["deep"] = nested
+    elif field == "metrics":
+        document["verdict"]["metrics"]["deep"] = nested
+    else:
+        document[field] = nested
+    res = verify_evidence_manifest(document)
+    assert res.valid is False
+    assert len(res.errors) == 1
+    assert "nested too deeply" in res.errors[0]
+
+
+# The interpreter's C stack limit decides whether 2000 levels parse; 100_000 do not on 3.12.
+@pytest.mark.parametrize("depth", [2000, 100_000])
+@pytest.mark.parametrize(("opening", "closing"), [("[", "]"), ('{"k":', "}")])
+def test_a_bundle_with_an_excessively_nested_manifest_is_refused_not_a_crash(
+    tmp_path: Path, depth: int, opening: str, closing: str
+) -> None:
+    bundle_dir = tmp_path / "nested-bundle"
+    bundle_dir.mkdir()
+    nested = opening * depth + "0" + closing * depth
+    document = _valid_manifest()
+    document["host"]["deep"] = "@nested@"
+    inside_host = canonical_json(document).replace('"@nested@"', nested)
+
+    for text in (nested, inside_host):
+        (bundle_dir / MANIFEST_FILENAME).write_text(text, encoding="utf-8")
+        res = verify_evidence_bundle(bundle_dir)
+        assert res.valid is False
+        assert res.errors[0].startswith("manifest")
+
+
 def test_evidence_manifest_verifier_rejects_every_malformed_and_p0_attack_case() -> None:
     base = _valid_manifest()
     assert verify_evidence_manifest(base).valid is True

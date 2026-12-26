@@ -274,14 +274,20 @@ def _gate_metrics(gate: ReportGateVerdict, confidence: float) -> dict[str, Any]:
 def _load_gate_config(
     gate_path: Path, gate: ReportGateVerdict, *, require_confidence: bool
 ) -> GateConfig:
-    """The full gate configuration, including the `confidence` that `load_gate` does not return."""
-    document = json.loads(gate_path.read_text(encoding="utf-8"))
-    if "confidence" not in document and not require_confidence:
-        return GateConfig(threshold=gate.threshold, min_episodes=gate.min_n)
-    confidence = document.get("confidence")
-    if not isinstance(confidence, float) or not 0.0 < confidence < 1.0:
-        raise ValueError(f"confidence must be a float in (0.0, 1.0), got {confidence!r}")
-    return GateConfig(threshold=gate.threshold, min_episodes=gate.min_n, confidence=confidence)
+    """The gate configuration `gate` records.
+
+    `load_gate` validates a declared `confidence` and defaults an absent one, so whether
+    `gate.json` declares it at all has to be read from the document.
+    """
+    if require_confidence:
+        document = json.loads(gate_path.read_text(encoding="utf-8"))
+        if "confidence" not in document:
+            raise ValueError("confidence must be a float in (0.0, 1.0), but it is not declared")
+    return GateConfig(
+        threshold=gate.threshold,
+        min_episodes=gate.min_n,
+        confidence=gate.confidence,
+    )
 
 
 def _validate_gate_against_result(
@@ -403,6 +409,7 @@ def build_evidence_bundle(
             min_n=gate_config.min_episodes,
             threshold=gate_config.threshold,
             lower_bound=evaluated.lower_bound,
+            confidence=gate_config.confidence,
         )
         gate_doc = _gate_document(report_gate, gate_config.confidence)
         metrics.update(_gate_metrics(report_gate, gate_config.confidence))
@@ -536,6 +543,23 @@ def _reject_json_constant(name: str) -> NoReturn:
 
 def verify_evidence_manifest(document: Mapping[str, Any]) -> VerificationResult:
     """Verify an `assurance-evidence/v1` manifest dict fail-closed (Fathomline or Vedette)."""
+    # Any field can be nested past the recursion limit, and the finiteness check, the
+    # canonical encoding and the `repr` in an error message all recurse into it.
+    try:
+        return _verify_manifest_fields(document)
+    except RecursionError as exc:
+        return VerificationResult(
+            valid=False,
+            errors=(f"manifest is nested too deeply to verify: {exc}",),
+            producer_system=None,
+            run_id=None,
+            bundle_sha256=None,
+            passed=None,
+            admissible=None,
+        )
+
+
+def _verify_manifest_fields(document: Mapping[str, Any]) -> VerificationResult:
     errors: list[str] = []
     if set(document.keys()) != _MANIFEST_KEYS:
         missing = sorted(_MANIFEST_KEYS - set(document.keys()))
@@ -784,7 +808,7 @@ def verify_evidence_bundle(bundle_dir: Path) -> VerificationResult:
             manifest_path.read_text(encoding="utf-8"),
             parse_constant=_reject_json_constant,
         )
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         return VerificationResult(
             valid=False,
             errors=tuple([*scan_errors, f"{MANIFEST_FILENAME}: {exc}"]),

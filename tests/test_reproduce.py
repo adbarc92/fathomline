@@ -390,6 +390,53 @@ def test_reproduce_refuses_malformed_or_impossible_gate_verdict(
     assert "invalid gate verdict" in capsys.readouterr().err
 
 
+def test_reproduce_judges_the_rerun_at_the_recorded_confidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """3/3 against 0.2 fails at 0.99 (bound 0.1710) and passes at the default 0.95 (0.2924)."""
+    run_dir = _make_persisted_run(tmp_path, monkeypatch, seeds=(7, 8, 9))
+    gate_doc = {
+        "schema_version": 1,
+        "passed": False,
+        "successes": 3,
+        "n": 3,
+        "min_n": 3,
+        "threshold": 0.2,
+        "lower_bound": 0.1710,
+        "confidence": 0.99,
+    }
+    (run_dir / "gate.json").write_text(json.dumps(gate_doc), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["reproduce", str(run_dir)]) == reproduce_command.EXIT_MATCH
+    assert "gate: MATCH (published=FAIL, rerun=FAIL)" in capsys.readouterr().out
+
+    # Without the field the default applies, and the same numbers no longer reproduce.
+    del gate_doc["confidence"]
+    (run_dir / "gate.json").write_text(json.dumps(gate_doc), encoding="utf-8")
+    assert main(["reproduce", str(run_dir)]) == reproduce_command.EXIT_MISMATCH
+    assert "gate: MISMATCH (published=FAIL, rerun=PASS)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("token", ["true", "1", "0.0", "1.0", '"0.99"', "null", "NaN", "Infinity"])
+def test_reproduce_refuses_an_invalid_gate_confidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    token: str,
+) -> None:
+    run_dir = _make_persisted_run(tmp_path, monkeypatch, seeds=(7,))
+    (run_dir / "gate.json").write_text(
+        '{"schema_version": 1, "passed": false, "successes": 1, "n": 1, '
+        f'"min_n": 1, "threshold": 0.5, "lower_bound": 0.025, "confidence": {token}}}',
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+
+    assert main(["reproduce", str(run_dir)]) == reproduce_command.EXIT_NOT_RUN
+    assert "confidence must be a float in (0.0, 1.0)" in capsys.readouterr().err
+
+
 # --- Invalid input, fixture unavailable, and D9b pin refusal ------------------------------------
 
 

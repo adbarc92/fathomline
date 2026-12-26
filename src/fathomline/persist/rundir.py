@@ -214,14 +214,18 @@ def _check_trajectories_dir(traj_dir: Path, result: RunResult) -> None:
         return  # individual _read_trajectory calls report the exact missing file
     expected = {f"{episode.seed}.json" for episode in result.episodes}
     unexpected: list[str] = []
-    with os.scandir(traj_dir) as entries:
-        for entry in entries:
-            if entry.is_symlink():
-                raise RunDirError(
-                    f"{Path(entry.path)}: symlinks are forbidden inside a run directory"
-                )
-            if entry.name not in expected:
-                unexpected.append(entry.name)
+    # Opening the directory, advancing the iterator and `is_symlink` can each raise OSError.
+    try:
+        with os.scandir(traj_dir) as entries:
+            for entry in entries:
+                if entry.is_symlink():
+                    raise RunDirError(
+                        f"{Path(entry.path)}: symlinks are forbidden inside a run directory"
+                    )
+                if entry.name not in expected:
+                    unexpected.append(entry.name)
+    except OSError as exc:
+        raise RunDirError(f"cannot list {traj_dir}: {exc}") from exc
     if unexpected:
         raise RunDirError(f"{traj_dir}: unexpected trajectory file(s): {sorted(unexpected)}")
 

@@ -569,6 +569,20 @@ def test_a_missing_trajectory_is_refused(tmp_path: Path) -> None:
         read_run(run_dir)
 
 
+def test_a_trajectories_directory_that_cannot_be_listed_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _write(tmp_path / "run")
+
+    def denied(_path: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "scandir", denied)
+    with pytest.raises(RunDirError, match=r"cannot list .*Permission denied") as excinfo:
+        read_run(run_dir)
+    assert isinstance(excinfo.value.__cause__, PermissionError)
+
+
 @pytest.mark.parametrize(
     ("text", "message"), [("{", "not valid JSON"), ("[]", "not a JSON object")]
 )
