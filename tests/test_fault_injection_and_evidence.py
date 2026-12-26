@@ -106,11 +106,15 @@ class _AlwaysFlagMonitor:
         return ()
 
 
+VEDETTE_EVENTS: tuple[Mapping[str, Any], ...] = (
+    {"kind": "header", "run_id": "vedette-m1-sim-001", "ts": "2026-12-25T15:00:00Z"},
+    {"kind": "detection", "detection_id": "det-0001", "ts": "2026-12-25T15:00:01Z"},
+)
+# Not canonical JSON: the chain is over each parsed record, not over the line as written.
+VEDETTE_RUN_LOG = "".join(json.dumps(event) + "\n" for event in VEDETTE_EVENTS).encode()
+
+
 def _valid_manifest() -> dict[str, Any]:
-    events: list[Mapping[str, Any]] = [
-        {"kind": "header", "run_id": "vedette-m1-sim-001", "ts": "2026-12-25T15:00:00Z"},
-        {"kind": "detection", "detection_id": "det-0001", "ts": "2026-12-25T15:00:01Z"},
-    ]
     body: dict[str, Any] = {
         "contract": EVIDENCE_CONTRACT,
         "bundle_schema_version": BUNDLE_SCHEMA_VERSION,
@@ -131,7 +135,7 @@ def _valid_manifest() -> dict[str, Any]:
             {"role": "grade-log", "path": "grade.jsonl", "sha256": "1" * 64, "size_bytes": 512},
             {"role": "run-log", "path": "run.jsonl", "sha256": "2" * 64, "size_bytes": 2048},
         ],
-        "event_chain": compute_event_chain(events),
+        "event_chain": compute_event_chain(VEDETTE_EVENTS),
         "envelope_monitors": {"flagged_count": 0, "monitors": {}},
         "verdict": {
             "passed": True,
@@ -142,6 +146,37 @@ def _valid_manifest() -> dict[str, Any]:
         },
     }
     return {**body, "bundle_sha256": sign_manifest_digest(body)}
+
+
+def _read_manifest(bundle_dir: Path) -> dict[str, Any]:
+    document: dict[str, Any] = json.loads(
+        (bundle_dir / MANIFEST_FILENAME).read_text(encoding="utf-8")
+    )
+    return document
+
+
+def _write_signed_manifest(bundle_dir: Path, document: dict[str, Any]) -> None:
+    """Write `document` with a valid digest, as an attacker who can re-sign would."""
+    document["bundle_sha256"] = sign_manifest_digest(document)
+    (bundle_dir / MANIFEST_FILENAME).write_text(canonical_json(document) + "\n", encoding="utf-8")
+
+
+def _write_vedette_bundle(bundle_dir: Path, files: Mapping[str, bytes]) -> Path:
+    bundle_dir.mkdir()
+    for name, raw in files.items():
+        (bundle_dir / name).write_bytes(raw)
+    document = _valid_manifest()
+    document["artifacts"] = [
+        {
+            "role": "log",
+            "path": name,
+            "sha256": hashlib.sha256(files[name]).hexdigest(),
+            "size_bytes": len(files[name]),
+        }
+        for name in sorted(files)
+    ]
+    _write_signed_manifest(bundle_dir, document)
+    return bundle_dir
 
 
 # ---------------------------------------------------------------------------
@@ -575,10 +610,10 @@ def test_build_and_verify_clean_failing_existing_gate_ungated_and_flagged_bundle
     assert res_fail.admissible is True
     assert res_fail.passed is False
 
-    # Passing gate + stale .partial directory cleanup + stale .partial file cleanup
-    stale_partial = tmp_path / ".bundle-pass.partial"
-    stale_partial.mkdir()
-    (stale_partial / "leftover.txt").write_text("old", encoding="utf-8")
+    # Passing gate; a .partial path this invocation did not create is left alone
+    foreign_partial = tmp_path / ".bundle-pass.partial"
+    foreign_partial.mkdir()
+    (foreign_partial / "leftover.txt").write_text("old", encoding="utf-8")
     pass_bundle = build_evidence_bundle(
         run_dir,
         tmp_path / "bundle-pass",
@@ -588,12 +623,10 @@ def test_build_and_verify_clean_failing_existing_gate_ungated_and_flagged_bundle
     res_pass = verify_evidence_bundle(pass_bundle)
     assert res_pass.valid is True, res_pass.errors
     assert res_pass.passed is True
+    assert (foreign_partial / "leftover.txt").read_text(encoding="utf-8") == "old"
+    assert list(tmp_path.glob(".bundle-pass.partial-*")) == []
 
-    # Stale regular file at .partial is unlinked cleanly
-    stale_file = tmp_path / ".bundle-existing-gate.partial"
-    stale_file.write_text("junk", encoding="utf-8")
-
-    # Existing valid passing and failing gate.json on disk
+    # Existing valid passing and failing gate.json on disk (no confidence: the default applies)
     (run_dir / "gate.json").write_text(
         json.dumps(
             {
@@ -611,6 +644,10 @@ def test_build_and_verify_clean_failing_existing_gate_ungated_and_flagged_bundle
     from_existing = build_evidence_bundle(run_dir, tmp_path / "bundle-existing-gate")
     r_ex = verify_evidence_bundle(from_existing)
     assert r_ex.valid is True and r_ex.passed is True
+    default_confidence = GateConfig(threshold=0.2, min_episodes=3).confidence
+    existing_doc = json.loads((from_existing / "gate.json").read_text(encoding="utf-8"))
+    assert existing_doc["confidence"] == default_confidence
+    assert _read_manifest(from_existing)["verdict"]["metrics"]["confidence"] == default_confidence
 
     (run_dir / "gate.json").write_text(
         json.dumps(
@@ -691,7 +728,7 @@ def test_build_evidence_bundle_input_validation_and_staging_cleanup(
     (empty_name_run / "run.json").write_text(json.dumps(rn), encoding="utf-8")
     with pytest.raises(EvidenceError, match="self-verification"):
         build_evidence_bundle(empty_name_run, tmp_path / "b-self-fail")
-    assert not (tmp_path / ".b-self-fail.partial").exists()
+    assert list(tmp_path.glob(".b-self-fail.partial*")) == []
 
     # P1-6: OSError during atomic replace cleans up staging and raises EvidenceError
     def _boom(_src: object, _dst: object) -> None:
@@ -700,18 +737,126 @@ def test_build_evidence_bundle_input_validation_and_staging_cleanup(
     monkeypatch.setattr(os, "replace", _boom)
     with pytest.raises(EvidenceError, match="cannot write evidence bundle"):
         build_evidence_bundle(run_dir, tmp_path / "b-oserr")
-    assert not (tmp_path / ".b-oserr.partial").exists()
+    assert list(tmp_path.glob(".b-oserr.partial*")) == []
     monkeypatch.undo()
 
-    # Symlinked .partial staging path raises EvidenceError
-    real_is_symlink = Path.is_symlink
-    monkeypatch.setattr(
-        Path,
-        "is_symlink",
-        lambda self: self.name == ".b6.partial" or real_is_symlink(self),
+    # A staging directory that cannot be created raises EvidenceError
+    not_a_dir = tmp_path / "plain-file"
+    not_a_dir.write_text("x", encoding="utf-8")
+    with pytest.raises(EvidenceError, match="cannot create staging"):
+        build_evidence_bundle(run_dir, not_a_dir / "b6")
+
+    # A bundle inside its own source run is refused before anything is written there
+    before = sorted(run_dir.rglob("*"))
+    with pytest.raises(EvidenceError, match="overlap"):
+        build_evidence_bundle(run_dir, run_dir / "nested")
+    assert sorted(run_dir.rglob("*")) == before
+
+
+def test_build_never_deletes_a_source_run_under_a_partial_named_sibling(tmp_path: Path) -> None:
+    """Staging at a fixed `.bundle.partial` used to delete this source before copying it."""
+    source_parent = tmp_path / ".bundle.partial"
+    source_parent.mkdir()
+    run_dir = _persist_clean_run(source_parent, name="run", seeds=(1, 2))
+    before = {path: path.read_bytes() for path in run_dir.rglob("*") if path.is_file()}
+
+    bundle_dir = build_evidence_bundle(run_dir, tmp_path / "bundle")
+
+    assert verify_evidence_bundle(bundle_dir).valid is True
+    assert {path: path.read_bytes() for path in run_dir.rglob("*") if path.is_file()} == before
+    assert list(tmp_path.glob(".bundle.partial-*")) == []
+
+
+def test_gate_confidence_round_trips_and_is_required_in_a_bundle(tmp_path: Path) -> None:
+    run_dir = _persist_clean_run(tmp_path, name="conf-run")
+    config = GateConfig(threshold=0.1, min_episodes=3, confidence=0.99)
+    bundle_dir = build_evidence_bundle(run_dir, tmp_path / "conf-bundle", gate_config=config)
+    res = verify_evidence_bundle(bundle_dir)
+    assert res.valid is True, res.errors
+    assert res.passed is True
+    gate_doc = json.loads((bundle_dir / "gate.json").read_text(encoding="utf-8"))
+    assert gate_doc["confidence"] == 0.99
+    # Closed form for 3/3 successes; at the default confidence the bound would be 0.2924.
+    assert gate_doc["lower_bound"] == pytest.approx((0.01 / 2) ** (1 / 3), abs=1e-6)
+
+    # The bundle's gate.json, found in a run directory, rebuilds at the same confidence
+    (run_dir / "gate.json").write_text(json.dumps(gate_doc), encoding="utf-8")
+    rebuilt = build_evidence_bundle(run_dir, tmp_path / "conf-rebuilt")
+    assert verify_evidence_bundle(rebuilt).passed is True
+    assert _read_manifest(rebuilt)["verdict"]["metrics"]["confidence"] == 0.99
+
+    for index, bad in enumerate((True, 1, 0.0, 1.0, 1.5, "0.99", None)):
+        (run_dir / "gate.json").write_text(
+            json.dumps({**gate_doc, "confidence": bad}), encoding="utf-8"
+        )
+        with pytest.raises(EvidenceError, match="confidence must be a float"):
+            build_evidence_bundle(run_dir, tmp_path / f"conf-bad-{index}")
+
+    # A bundle whose gate.json does not say which confidence it used is not verifiable
+    del gate_doc["confidence"]
+    raw = json.dumps(gate_doc).encode()
+    (bundle_dir / "gate.json").write_bytes(raw)
+    document = _read_manifest(bundle_dir)
+    (entry,) = [art for art in document["artifacts"] if art["path"] == "gate.json"]
+    entry.update({"sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw)})
+    _write_signed_manifest(bundle_dir, document)
+    missing = verify_evidence_bundle(bundle_dir)
+    assert missing.valid is False
+    assert any("confidence must be a float" in e for e in missing.errors)
+
+
+@pytest.mark.parametrize(
+    ("metric", "forged"),
+    [
+        ("threshold", 0.9),
+        ("lower_bound", 0.95),
+        ("min_episodes", 300),
+        ("min_episodes", True),
+        ("confidence", 0.999),
+        ("confidence", None),
+    ],
+)
+def test_re_signed_gate_metrics_must_match_gate_json(
+    tmp_path: Path, metric: str, forged: object
+) -> None:
+    run_dir = _persist_clean_run(tmp_path, name="metrics-run")
+    bundle_dir = build_evidence_bundle(
+        run_dir,
+        tmp_path / "metrics-bundle",
+        gate_config=GateConfig(threshold=0.2, min_episodes=1),
     )
-    with pytest.raises(EvidenceError, match="symlink"):
-        build_evidence_bundle(run_dir, tmp_path / "b6")
+    assert verify_evidence_bundle(bundle_dir).valid is True
+
+    document = _read_manifest(bundle_dir)
+    document["verdict"]["metrics"][metric] = forged
+    _write_signed_manifest(bundle_dir, document)
+    res = verify_evidence_bundle(bundle_dir)
+    assert res.valid is False
+    assert len(res.errors) == 1
+    assert f"verdict.metrics['{metric}']" in res.errors[0]
+
+
+def test_a_d6_pass_without_gate_json_is_refused_even_on_a_failed_verdict(tmp_path: Path) -> None:
+    run_dir = _persist_clean_run(tmp_path, name="d6-run")
+    bundle_dir = build_evidence_bundle(run_dir, tmp_path / "d6-bundle")
+    assert verify_evidence_bundle(bundle_dir).valid is True
+
+    document = _read_manifest(bundle_dir)
+    assert document["verdict"]["passed"] is False
+    document["verdict"]["criteria"]["D6-statistical-gate"] = "pass"
+    _write_signed_manifest(bundle_dir, document)
+    res = verify_evidence_bundle(bundle_dir)
+    assert res.valid is False
+    assert any("cannot be 'pass' without gate.json" in e for e in res.errors)
+
+
+def test_manifest_verifier_accepts_ints_beyond_float64_range() -> None:
+    document = _valid_manifest()
+    document["host"]["huge"] = 10**309
+    document["verdict"]["metrics"]["huge"] = [-(10**309)]
+    document["bundle_sha256"] = sign_manifest_digest(document)
+    res = verify_evidence_manifest(document)
+    assert res.valid is True, res.errors
 
 
 def test_evidence_manifest_verifier_rejects_every_malformed_and_p0_attack_case() -> None:
@@ -956,6 +1101,7 @@ def test_evidence_bundle_fault_injection_and_p0_p1_forgeries(
             "min_n": -5,
             "threshold": -1.0,
             "lower_bound": 0.99,
+            "confidence": 0.95,
         }
     ).encode("utf-8")
     _resign_with_file("gate.json", bad_cfg_gate)
@@ -971,6 +1117,7 @@ def test_evidence_bundle_fault_injection_and_p0_p1_forgeries(
             "min_n": 100,
             "threshold": 0.95,
             "lower_bound": 0.99,
+            "confidence": 0.95,
         }
     ).encode("utf-8")
     _resign_with_file("gate.json", bad_gate)
@@ -990,6 +1137,7 @@ def test_evidence_bundle_fault_injection_and_p0_p1_forgeries(
             "min_n": 2,
             "threshold": 0.9,
             "lower_bound": 0.1581,
+            "confidence": 0.95,
         }
     ).encode("utf-8")
     _resign_with_file("gate.json", real_fail_gate)
@@ -1067,29 +1215,10 @@ def test_cross_repo_vedette_assurance_evidence_v1_manifest_and_dir_interop(tmp_p
     assert ok.passed is True
 
     # Materialized Vedette directory verified end-to-end by Fathomline
-    vdir = tmp_path / "vedette-bundle"
-    vdir.mkdir()
-    run_bytes = b'{"kind":"header"}\n'
     grade_bytes = b'{"kind":"grade_summary"}\n'
-    (vdir / "run.jsonl").write_bytes(run_bytes)
-    (vdir / "grade.jsonl").write_bytes(grade_bytes)
-    disk_manifest = json.loads(json.dumps(manifest))
-    disk_manifest["artifacts"] = [
-        {
-            "role": "grade-log",
-            "path": "grade.jsonl",
-            "sha256": hashlib.sha256(grade_bytes).hexdigest(),
-            "size_bytes": len(grade_bytes),
-        },
-        {
-            "role": "run-log",
-            "path": "run.jsonl",
-            "sha256": hashlib.sha256(run_bytes).hexdigest(),
-            "size_bytes": len(run_bytes),
-        },
-    ]
-    disk_manifest["bundle_sha256"] = sign_manifest_digest(disk_manifest)
-    (vdir / MANIFEST_FILENAME).write_text(canonical_json(disk_manifest) + "\n", encoding="utf-8")
+    vdir = _write_vedette_bundle(
+        tmp_path / "vedette-bundle", {"run.jsonl": VEDETTE_RUN_LOG, "grade.jsonl": grade_bytes}
+    )
     disk_res = verify_evidence_bundle(vdir)
     assert disk_res.valid is True, disk_res.errors
     assert disk_res.producer_system == "vedette"
@@ -1099,6 +1228,34 @@ def test_cross_repo_vedette_assurance_evidence_v1_manifest_and_dir_interop(tmp_p
     bad = verify_evidence_manifest(tampered)
     assert bad.valid is False
     assert any("bundle_sha256" in e for e in bad.errors)
+
+
+@pytest.mark.parametrize(
+    ("run_log", "message"),
+    [
+        (b'{"kind":"header"}\n', "event_chain mismatch"),
+        (b"".join(reversed(VEDETTE_RUN_LOG.splitlines(keepends=True))), "event_chain mismatch"),
+        (b"", "event_chain mismatch"),
+        (VEDETTE_RUN_LOG[:-5], "run.jsonl verification failed"),
+        (VEDETTE_RUN_LOG + b"\n", "run.jsonl verification failed"),
+        (VEDETTE_RUN_LOG + b"[1]\n", "line 3 is not a JSON object"),
+        (VEDETTE_RUN_LOG + b'{"x": NaN}\n', "non-standard JSON constant"),
+        (VEDETTE_RUN_LOG + b"\xff\n", "run.jsonl verification failed"),
+        (None, "no run.jsonl artifact"),
+    ],
+)
+def test_a_vedette_bundle_whose_run_log_does_not_back_its_event_chain_is_refused(
+    tmp_path: Path, run_log: bytes | None, message: str
+) -> None:
+    """Every artifact digest and the manifest signature are valid; only the chain is not."""
+    files = {"grade.jsonl": b'{"kind":"grade_summary"}\n'}
+    if run_log is not None:
+        files["run.jsonl"] = run_log
+    res = verify_evidence_bundle(_write_vedette_bundle(tmp_path / "vedette-bundle", files))
+    assert res.valid is False
+    assert res.producer_system == "vedette"
+    assert len(res.errors) == 1
+    assert message in res.errors[0]
 
 
 def test_cli_bundle_and_verify_bundle_roundtrip_and_errors(

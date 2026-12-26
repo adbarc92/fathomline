@@ -475,6 +475,12 @@ def _first_action_nudged(document: dict[str, object]) -> None:
     actions[0] = raw.hex()
 
 
+def _last_action_dropped(document: dict[str, object]) -> None:
+    actions = document["actions"]
+    assert isinstance(actions, list)
+    del actions[-1]
+
+
 def _episode_dropped(document: dict[str, object]) -> None:
     """A result whose episodes no longer match its own manifest."""
     episodes = document["episodes"]
@@ -735,6 +741,9 @@ def test_mixed_dimension_and_whitespace_hex_trajectories_roundtrip(tmp_path: Pat
     run_dir = _write(tmp_path / "mixed", sweep)
     persisted = read_run(run_dir)
     assert persisted.trajectories == sweep.trajectories
+    undecoded = read_run(run_dir, decode_trajectories=False)
+    assert undecoded.result == sweep.result
+    assert undecoded.trajectories == ((),) * len(SEEDS)
 
     # Also test uniform-length padded hex fallback with a valid 1-dim sweep.
     sweep2 = run_sweep(FakeEnv(success_rate=1.0, horizon=2), FakePolicy(), seeds=SEEDS, max_steps=2)
@@ -744,3 +753,16 @@ def test_mixed_dimension_and_whitespace_hex_trajectories_roundtrip(tmp_path: Pat
     doc2["actions"] = [f"{a[:8]}  {a[8:]}{' ' * 14}" for a in doc2["actions"]]
     traj_path2.write_text(json.dumps(doc2) + "\n", encoding="utf-8")
     assert read_run(run_dir2).trajectories == sweep2.trajectories
+    assert read_run(run_dir2, decode_trajectories=False).trajectories == ((),) * len(SEEDS)
+
+    # Skipping the decode does not skip validation: count and hash are still checked.
+    mixed_name = f"{TRAJECTORIES_DIRNAME}/{SEEDS[0]}.json"
+    mixed_path = run_dir / mixed_name
+    original = mixed_path.read_bytes()
+    _tamper(run_dir, mixed_name, _first_action_nudged)
+    with pytest.raises(RunDirError, match="the actions hash to"):
+        read_run(run_dir, decode_trajectories=False)
+    mixed_path.write_bytes(original)
+    _tamper(run_dir, mixed_name, _last_action_dropped)
+    with pytest.raises(RunDirError, match=f"expected 3 actions of seed {SEEDS[0]}, got 2"):
+        read_run(run_dir, decode_trajectories=False)

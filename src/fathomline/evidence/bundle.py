@@ -14,6 +14,7 @@ import math
 import os
 import re
 import shutil
+import tempfile
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ BUNDLE_SCHEMA_VERSION = "1.0.0"
 EVENT_CHAIN_ALGORITHM = "sha256-canonical-jsonl-v1"
 MANIFEST_FILENAME = "manifest.json"
 REPORT_FILENAME = "REPORT.md"
+VEDETTE_RUN_LOG_FILENAME = "run.jsonl"
 
 _GATE_LOWER_BOUND_TOL = 1e-4
 _ZERO_HASH = "0" * 64
@@ -145,9 +147,10 @@ def _is_safe_rel_path(value: object) -> bool:
 
 
 def _is_finite_json_value(value: object) -> bool:
-    if value is None or isinstance(value, bool | str):
+    # Ints are always finite; `math.isfinite` would overflow on one beyond float64 range.
+    if value is None or isinstance(value, bool | int | str):
         return True
-    if isinstance(value, int | float):
+    if isinstance(value, float):
         return math.isfinite(value)
     if isinstance(value, list):
         return all(_is_finite_json_value(item) for item in value)
@@ -230,13 +233,56 @@ def _write_and_hash_text(dst_root: Path, rel_posix: str, role: str, text: str) -
     }
 
 
-def _validate_gate_against_result(result: RunResult, gate: ReportGateVerdict) -> list[str]:
-    """Recompute the D6 Clopper-Pearson verdict and report every discrepancy with `gate`."""
+def _gate_document(gate: ReportGateVerdict, confidence: float) -> dict[str, Any]:
+    return {
+        "schema_version": GATE_SCHEMA_VERSION,
+        "passed": gate.passed,
+        "successes": gate.successes,
+        "n": gate.n,
+        "min_n": gate.min_n,
+        "threshold": gate.threshold,
+        "lower_bound": gate.lower_bound,
+        "confidence": confidence,
+    }
+
+
+def _gate_metrics(gate: ReportGateVerdict, confidence: float) -> dict[str, Any]:
+    """The `verdict.metrics` entries a gated manifest must carry, exactly as in `gate.json`."""
+    return {
+        "lower_bound": gate.lower_bound,
+        "threshold": gate.threshold,
+        "min_episodes": gate.min_n,
+        "confidence": confidence,
+    }
+
+
+def _load_gate_config(
+    gate_path: Path, gate: ReportGateVerdict, *, require_confidence: bool
+) -> GateConfig:
+    """The full gate configuration, including the `confidence` that `load_gate` does not return."""
+    document = json.loads(gate_path.read_text(encoding="utf-8"))
+    if "confidence" not in document and not require_confidence:
+        return GateConfig(threshold=gate.threshold, min_episodes=gate.min_n)
+    confidence = document.get("confidence")
+    if not isinstance(confidence, float) or not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must be a float in (0.0, 1.0), got {confidence!r}")
+    return GateConfig(threshold=gate.threshold, min_episodes=gate.min_n, confidence=confidence)
+
+
+def _validate_gate_against_result(
+    result: RunResult, gate: ReportGateVerdict, gate_path: Path, *, require_confidence: bool
+) -> tuple[GateConfig | None, list[str]]:
+    """Recompute the D6 Clopper-Pearson verdict and report every discrepancy with `gate`.
+
+    The configuration is None when `gate.json` does not declare a valid one. A run
+    directory's `gate.json` may omit `confidence` (the `GateConfig` default then has to
+    reproduce its verdict); a bundle's must declare it.
+    """
     errors: list[str] = []
     try:
-        config = GateConfig(threshold=gate.threshold, min_episodes=gate.min_n)
-    except ValueError as exc:
-        return [f"gate.json has invalid gate configuration: {exc}"]
+        config = _load_gate_config(gate_path, gate, require_confidence=require_confidence)
+    except (OSError, ValueError) as exc:
+        return None, [f"gate.json has invalid gate configuration: {exc}"]
 
     actual = evaluate(result, config)
     if (gate.successes, gate.n) != (actual.successes, actual.episodes):
@@ -253,14 +299,7 @@ def _validate_gate_against_result(result: RunResult, gate: ReportGateVerdict) ->
             f"gate.json lower_bound {gate.lower_bound:.4f} disagrees with recomputed "
             f"{actual.lower_bound:.4f}"
         )
-    return errors
-
-
-def _cleanup_staging(staging: Path) -> None:
-    if staging.is_dir():
-        shutil.rmtree(staging)
-    elif staging.exists():
-        staging.unlink()
+    return config, errors
 
 
 def build_evidence_bundle(
@@ -340,38 +379,19 @@ def build_evidence_bundle(
             threshold=gate_config.threshold,
             lower_bound=evaluated.lower_bound,
         )
-        gate_doc = {
-            "schema_version": GATE_SCHEMA_VERSION,
-            "passed": evaluated.passed,
-            "successes": evaluated.successes,
-            "n": evaluated.episodes,
-            "min_n": gate_config.min_episodes,
-            "threshold": gate_config.threshold,
-            "lower_bound": evaluated.lower_bound,
-        }
+        gate_doc = _gate_document(report_gate, gate_config.confidence)
+        metrics.update(_gate_metrics(report_gate, gate_config.confidence))
         reasons.extend(evaluated.reasons)
         criteria["D6-statistical-gate"] = "pass" if evaluated.passed else "fail"
-        metrics["lower_bound"] = evaluated.lower_bound
-        metrics["threshold"] = gate_config.threshold
-        metrics["min_episodes"] = gate_config.min_episodes
-        metrics["confidence"] = gate_config.confidence
     elif existing_gate is not None:
-        gate_errors = _validate_gate_against_result(persisted.result, existing_gate)
-        if gate_errors:
+        existing_config, gate_errors = _validate_gate_against_result(
+            persisted.result, existing_gate, run_dir / GATE_FILENAME, require_confidence=False
+        )
+        if existing_config is None or gate_errors:
             raise EvidenceError("; ".join(gate_errors))
         report_gate = existing_gate
-        gate_doc = {
-            "schema_version": GATE_SCHEMA_VERSION,
-            "passed": existing_gate.passed,
-            "successes": existing_gate.successes,
-            "n": existing_gate.n,
-            "min_n": existing_gate.min_n,
-            "threshold": existing_gate.threshold,
-            "lower_bound": existing_gate.lower_bound,
-        }
-        metrics["lower_bound"] = existing_gate.lower_bound
-        metrics["threshold"] = existing_gate.threshold
-        metrics["min_episodes"] = existing_gate.min_n
+        gate_doc = _gate_document(existing_gate, existing_config.confidence)
+        metrics.update(_gate_metrics(existing_gate, existing_config.confidence))
         if not existing_gate.passed:
             reasons.append("persisted gate.json failed the D6 statistical gate")
         criteria["D6-statistical-gate"] = "pass" if existing_gate.passed else "fail"
@@ -389,10 +409,20 @@ def build_evidence_bundle(
         and all(status == "pass" for status in criteria.values())
     )
 
-    staging = bundle_dir.with_name(f".{bundle_dir.name}.partial")
-    if staging.is_symlink():
-        raise EvidenceError(f"{staging} is a symlink")
-    _cleanup_staging(staging)
+    source = run_dir.resolve()
+    dest = bundle_dir.resolve()
+    if source == dest or source in dest.parents or dest in source.parents:
+        raise EvidenceError(f"run_dir {run_dir} and bundle_dir {bundle_dir} overlap")
+
+    try:
+        bundle_dir.parent.mkdir(parents=True, exist_ok=True)
+        staging_root = Path(
+            tempfile.mkdtemp(dir=bundle_dir.parent, prefix=f".{bundle_dir.name}.partial-")
+        )
+    except OSError as exc:
+        raise EvidenceError(f"cannot create staging for {bundle_dir}: {exc}") from exc
+    # `mkdtemp` directories are mode 0700; the bundle is a child, so it gets the umask's mode.
+    staging = staging_root / "bundle"
 
     try:
         (staging / TRAJECTORIES_DIRNAME).mkdir(parents=True)
@@ -462,22 +492,23 @@ def build_evidence_bundle(
             },
         }
         manifest = {**manifest_body, "bundle_sha256": sign_manifest_digest(manifest_body)}
-        verified = verify_evidence_manifest(manifest)
+        (staging / MANIFEST_FILENAME).write_text(
+            canonical_json(manifest) + "\n", encoding="utf-8", newline="\n"
+        )
+        # The check a recipient runs, on the staged bytes: files, run, gate and manifest.
+        verified = verify_evidence_bundle(staging)
         if not verified.valid:
             raise EvidenceError(
                 "staged bundle failed self-verification: " + "; ".join(verified.errors)
             )
-
-        (staging / MANIFEST_FILENAME).write_text(
-            canonical_json(manifest) + "\n", encoding="utf-8", newline="\n"
-        )
         os.replace(staging, bundle_dir)
     except EvidenceError:
-        _cleanup_staging(staging)
         raise
     except (OSError, ValueError) as exc:
-        _cleanup_staging(staging)
         raise EvidenceError(f"cannot write evidence bundle {bundle_dir}: {exc}") from exc
+    finally:
+        # Only ever this invocation's own directory (empty once the bundle is renamed out).
+        shutil.rmtree(staging_root, ignore_errors=True)
     return bundle_dir
 
 
@@ -806,6 +837,8 @@ def verify_evidence_bundle(bundle_dir: Path) -> VerificationResult:
 
     if not errors and manifest_res.producer_system == "fathomline":
         _verify_fathomline_contents(bundle_dir, raw_manifest, errors)
+    elif not errors and manifest_res.producer_system == "vedette":
+        _verify_vedette_contents(bundle_dir, raw_manifest, errors)
 
     return VerificationResult(
         valid=not errors,
@@ -816,6 +849,41 @@ def verify_evidence_bundle(bundle_dir: Path) -> VerificationResult:
         passed=manifest_res.passed,
         admissible=manifest_res.admissible,
     )
+
+
+def _parse_jsonl_objects(raw: bytes) -> list[dict[str, Any]]:
+    """Strict JSONL: every line is one JSON object; blank lines are refused."""
+    text = raw.decode("utf-8")
+    # Not `splitlines`, which also splits on U+2028 and others that JSON strings may hold.
+    lines = text.removesuffix("\n").split("\n") if text else []
+    records: list[dict[str, Any]] = []
+    for number, line in enumerate(lines, start=1):
+        record = json.loads(line, parse_constant=_reject_json_constant)
+        if not isinstance(record, dict):
+            raise ValueError(f"line {number} is not a JSON object")
+        records.append(record)
+    return records
+
+
+def _verify_vedette_contents(
+    bundle_dir: Path, manifest: Mapping[str, Any], errors: list[str]
+) -> None:
+    if all(art["path"] != VEDETTE_RUN_LOG_FILENAME for art in manifest["artifacts"]):
+        errors.append(
+            f"vedette bundle has no {VEDETTE_RUN_LOG_FILENAME} artifact to verify event_chain"
+        )
+        return
+    try:
+        raw = (bundle_dir / VEDETTE_RUN_LOG_FILENAME).read_bytes()
+        recomputed_chain = compute_event_chain(_parse_jsonl_objects(raw))
+    except (OSError, ValueError, RecursionError) as exc:
+        errors.append(f"{VEDETTE_RUN_LOG_FILENAME} verification failed: {exc}")
+        return
+    if recomputed_chain != manifest["event_chain"]:
+        errors.append(
+            f"event_chain mismatch: declared {manifest['event_chain']}, "
+            f"recomputed {recomputed_chain}"
+        )
 
 
 def _verify_fathomline_contents(
@@ -867,10 +935,23 @@ def _verify_fathomline_contents(
     if gate is None:
         if verdict["passed"] is True:
             errors.append("verdict.passed cannot be true without a verified gate.json")
+        if verdict["criteria"].get("D6-statistical-gate") == "pass":
+            errors.append(
+                "verdict.criteria['D6-statistical-gate'] cannot be 'pass' without gate.json"
+            )
         return
 
-    gate_errors = _validate_gate_against_result(persisted.result, gate)
+    config, gate_errors = _validate_gate_against_result(
+        persisted.result, gate, bundle_dir / GATE_FILENAME, require_confidence=True
+    )
     errors.extend(gate_errors)
+    if config is not None:
+        for name, expected in _gate_metrics(gate, config.confidence).items():
+            declared = metrics.get(name)
+            if isinstance(declared, bool) or declared != expected:
+                errors.append(
+                    f"verdict.metrics[{name!r}] {declared!r} disagrees with gate.json {expected!r}"
+                )
     expected_d6 = "pass" if gate.passed and not gate_errors else "fail"
     if verdict["criteria"].get("D6-statistical-gate") != expected_d6:
         errors.append("verdict.criteria['D6-statistical-gate'] disagrees with gate.json verdict")

@@ -436,9 +436,10 @@ def _read_trajectory(
                 action = _decode(raw)
                 digest.update(_LENGTH.pack(len(action)))
                 digest.update(raw)
-                decoded.append(action)
+                if decode:
+                    decoded.append(action)
             actions = tuple(decoded)
-            action_count = len(actions)
+            action_count = len(raw_actions)
             recomputed = digest.hexdigest()
     except (KeyError, TypeError, ValueError) as exc:
         raise RunDirError(f"{path}: malformed trajectory: {exc!r}") from exc
