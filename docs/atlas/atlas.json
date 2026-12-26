@@ -4,31 +4,38 @@
   "modules": [
     {
       "name": "core",
-      "globs": ["src/fathomline/core/**"]
+      "globs": ["src/fathomline/core/**"],
+      "packages": ["fathomline.core"]
     },
     {
       "name": "persist",
-      "globs": ["src/fathomline/persist/**", "src/fathomline/reproduce/**"]
+      "globs": ["src/fathomline/persist/**", "src/fathomline/reproduce/**"],
+      "packages": ["fathomline.persist", "fathomline.reproduce"]
     },
     {
       "name": "gates",
-      "globs": ["src/fathomline/gates/**"]
+      "globs": ["src/fathomline/gates/**"],
+      "packages": ["fathomline.gates"]
     },
     {
       "name": "monitors",
-      "globs": ["src/fathomline/monitors/**"]
+      "globs": ["src/fathomline/monitors/**"],
+      "packages": ["fathomline.monitors"]
     },
     {
       "name": "report",
-      "globs": ["src/fathomline/report/**"]
+      "globs": ["src/fathomline/report/**"],
+      "packages": ["fathomline.report"]
     },
     {
       "name": "evidence",
-      "globs": ["src/fathomline/evidence/**"]
+      "globs": ["src/fathomline/evidence/**"],
+      "packages": ["fathomline.evidence"]
     },
     {
       "name": "adapters",
-      "globs": ["src/fathomline/adapters/**"]
+      "globs": ["src/fathomline/adapters/**"],
+      "packages": ["fathomline.adapters"]
     }
   ],
   "unmappedOnPurpose": [
