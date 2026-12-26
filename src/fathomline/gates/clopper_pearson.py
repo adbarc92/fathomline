@@ -47,11 +47,11 @@ def clopper_pearson_lower(successes: int, episodes: int, *, confidence: float = 
     rounding can only understate the bound, so a gate never passes on a rounding
     error.
     """
-    if not 0.0 < confidence < 1.0:
+    if isinstance(confidence, bool) or not 0.0 < confidence < 1.0:
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
-    if episodes < 0:
+    if isinstance(episodes, bool) or episodes < 0:
         raise ValueError(f"episodes must be non-negative, got {episodes}")
-    if not 0 <= successes <= episodes:
+    if isinstance(successes, bool) or not 0 <= successes <= episodes:
         raise ValueError(f"successes must be in [0, {episodes}], got {successes}")
     if successes == 0:
         return 0.0

@@ -120,17 +120,25 @@ def tree_digest(root: Path) -> str:
     Sorted by the POSIX path string, so the digest is the same on any host (a
     Windows `Path` sorts case-insensitively). The Hub's download metadata is left out.
     """
+    if root.is_symlink():
+        raise DigestMismatch(f"{root}: symlink root is forbidden in a pinned snapshot")
     files: list[tuple[str, Path]] = []
     root_str = str(root)
     for dirpath, dirnames, filenames in os.walk(root):
+        dir_path = Path(dirpath)
         if dirpath == root_str and _HUB_METADATA_DIR in dirnames:
             dirnames.remove(_HUB_METADATA_DIR)
-        dir_path = Path(dirpath)
+        for dirname in dirnames:
+            sub = dir_path / dirname
+            if sub.is_symlink():
+                raise DigestMismatch(f"{sub}: symlink directory is forbidden in a pinned snapshot")
         rel_prefix = "" if dirpath == root_str else dir_path.relative_to(root).as_posix() + "/"
         for name in filenames:
             if dirpath == root_str and name == _HUB_METADATA_DIR:
                 continue
             path = dir_path / name
+            if path.is_symlink():
+                raise DigestMismatch(f"{path}: symlink file is forbidden in a pinned snapshot")
             if not path.is_file():
                 continue
             files.append((rel_prefix + name, path))

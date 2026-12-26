@@ -33,6 +33,17 @@
       "fixHint": "Flag NaN/infinity in ActionBound and FrameBand, enforce MonitorSuite attribution, and keep Hub pin tree digests intact.",
       "timeoutMs": 60000,
       "since": "2026-12-24"
+    },
+    {
+      "id": "evidence-bundle.G1",
+      "form": "evidence-bundle",
+      "guards": ["I1", "I2", "I3"],
+      "check": "pytest tests/test_fault_injection_and_evidence.py -q",
+      "where": ["commit", "ci", "session-stop"],
+      "mode": "shadow",
+      "fixHint": "Keep assurance-evidence/v1 bundle_sha256 verification, symlink/traversal rejection, event-chain checks, and fail-closed verdicts intact.",
+      "timeoutMs": 60000,
+      "since": "2026-12-25"
     }
   ]
 }

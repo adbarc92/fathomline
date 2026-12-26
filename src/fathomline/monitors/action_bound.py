@@ -28,11 +28,13 @@ class ActionBound:
     """
 
     def __init__(self, *, limit: float, dims: Sequence[int], name: str = "action-bound") -> None:
-        if not (math.isfinite(limit) and limit > 0.0):
+        if isinstance(limit, bool) or not (math.isfinite(limit) and limit > 0.0):
             raise ValueError(f"limit must be a positive finite number, got {limit}")
         if not dims:
             # A monitor that checks nothing never flags, which reads like a clean run.
             raise ValueError("an ActionBound needs at least one dimension")
+        if any(isinstance(dim, bool) for dim in dims):
+            raise ValueError("dimensions must be integers, not booleans")
         negative = [dim for dim in dims if dim < 0]
         if negative:
             # Python would read -1 as "the last dimension", silently.

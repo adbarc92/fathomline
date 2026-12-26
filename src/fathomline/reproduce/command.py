@@ -23,7 +23,6 @@ import argparse
 import contextlib
 import dataclasses
 import json
-import math
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -121,13 +120,29 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _resolve_run_dir(target: str, results_dir: Path) -> Path | None:
+    if not target:
+        return None
     direct = Path(target)
-    if direct.exists():
+    # Accept an existing non-symlink filesystem path directly; otherwise resolve a
+    # single-segment result ID strictly inside `--results-dir`.
+    if direct.exists() and not direct.is_symlink():
         return direct
+    if (
+        "/" in target
+        or "\\" in target
+        or ":" in target
+        or target in (".", "..")
+        or Path(target).is_absolute()
+    ):
+        return None
     by_id = results_dir / target
-    if by_id.exists():
-        return by_id
-    return None
+    if by_id.is_symlink() or not by_id.exists():
+        return None
+    try:
+        by_id.resolve().relative_to(results_dir.resolve())
+    except ValueError:  # pragma: no cover - defense in depth after segment/symlink check
+        return None
+    return by_id
 
 
 def _compare_gate(
@@ -228,13 +243,6 @@ def run(
         print(f"fathomline reproduce: {exc}", file=sys.stderr)
         return EXIT_NOT_RUN
     if published_gate is not None:
-        if not math.isfinite(published_gate.lower_bound):
-            print(
-                f"fathomline reproduce: invalid gate verdict in {run_dir}: "
-                f"lower_bound must be finite, got {published_gate.lower_bound!r}",
-                file=sys.stderr,
-            )
-            return EXIT_NOT_RUN
         try:
             gate_config = GateConfig(
                 threshold=published_gate.threshold, min_episodes=published_gate.min_n

@@ -121,7 +121,7 @@ def _contradictions(gate: GateVerdict, *, n: int, successes: int, flagged: bool)
             f"the gate verdict is PASS but n = {gate.n} is below the minimum {gate.min_n}. "
             "A sample that small\n> fails by construction (D6); treat this verdict as invalid."
         )
-    if gate.passed and gate.lower_bound < gate.threshold:
+    if gate.passed and not (gate.lower_bound >= gate.threshold):
         found.append(
             f"the gate verdict is PASS but its lower bound {gate.lower_bound:.4f} is below the "
             f"threshold {gate.threshold:.4f}.\n> D6 passes only when the bound reaches the "

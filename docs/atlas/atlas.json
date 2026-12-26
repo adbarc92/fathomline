@@ -23,6 +23,10 @@
       "globs": ["src/fathomline/report/**"]
     },
     {
+      "name": "evidence",
+      "globs": ["src/fathomline/evidence/**"]
+    },
+    {
       "name": "adapters",
       "globs": ["src/fathomline/adapters/**"]
     }

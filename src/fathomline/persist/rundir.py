@@ -23,14 +23,17 @@ still truncate one, which `read_run` would then refuse.)
 
 from __future__ import annotations
 
+import array
 import dataclasses
 import functools
 import hashlib
 import itertools
 import json
+import math
 import os
 import shutil
 import struct
+import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -83,6 +86,18 @@ class PersistedRun:
     trajectories: tuple[tuple[Action, ...], ...]
 
 
+def _refuse_symlink(path: Path) -> None:
+    if path.is_symlink():
+        raise RunDirError(f"{path}: symlinks are forbidden inside a run directory")
+
+
+def _pack_uniform_actions_hex(actions: tuple[Action, ...]) -> str:
+    arr = array.array("d", itertools.chain.from_iterable(actions))
+    if sys.byteorder != "little":  # pragma: no cover - big-endian host only
+        arr.byteswap()
+    return arr.tobytes().hex()
+
+
 def write_run(
     run_dir: Path,
     sweep: Sweep,
@@ -93,6 +108,8 @@ def write_run(
     argv: Sequence[str],
 ) -> Path:
     """Persist `sweep` as a new run directory and return its path."""
+    if not run_dir.name or run_dir.name in (".", ".."):
+        raise RunDirError(f"run_dir must have a valid directory name, got {run_dir!r}")
     seeds = sweep.result.manifest.seeds
     if not seeds or len(set(seeds)) != len(seeds):
         raise RunDirError(f"manifest seeds must be non-empty and unique, got {seeds}")
@@ -100,7 +117,7 @@ def write_run(
         raise RunDirError(
             f"the sweep ran seeds {seeds}, not seed set {seed_set.name!r} {seed_set.seeds}"
         )
-    if run_dir.exists():
+    if run_dir.is_symlink() or run_dir.exists():
         raise RunDirError(f"{run_dir} already exists; a persisted run is never overwritten")
 
     record = RunRecord(
@@ -111,6 +128,7 @@ def write_run(
         argv=tuple(argv),
     )
     staging = run_dir.with_name(f".{run_dir.name}.partial")
+    _refuse_symlink(staging)
     if staging.exists():
         shutil.rmtree(staging)
     (staging / TRAJECTORIES_DIRNAME).mkdir(parents=True)
@@ -128,9 +146,7 @@ def write_run(
             and (dim := len(actions[0])) > 0
             and all(len(action) == dim for action in actions)
         ):
-            hex_all = struct.pack(
-                f"<{len(actions) * dim}d", *itertools.chain.from_iterable(actions)
-            ).hex()
+            hex_all = _pack_uniform_actions_hex(actions)
             step_hex = dim * 16
             joined = '", "'.join(
                 hex_all[off : off + step_hex] for off in range(0, len(hex_all), step_hex)
@@ -147,37 +163,42 @@ def write_run(
                 indent=None,
             )
 
+    def verify_one(episode: EpisodeResult) -> None:
+        _read_trajectory(
+            traj_dir / f"{episode.seed}.json", episode, decode=False, check_symlink=False
+        )
+
     pairs = list(zip(sweep.result.episodes, sweep.trajectories, strict=True))
     if len(pairs) > 1:
         with ThreadPoolExecutor(max_workers=min(8, len(pairs))) as pool:
             list(pool.map(write_one, pairs))
+            # A directory that exists must read back; validate without retaining float tuples.
+            staged_result, _ = _validate_run_metadata(staging)
+            list(pool.map(verify_one, staged_result.episodes))
     else:
         for pair in pairs:
             write_one(pair)
-
-    # A directory that exists must read back; validate without retaining all float tuples in RAM.
-    staged_result, _ = _validate_run_metadata(staging)
-
-    def verify_one(episode: EpisodeResult) -> None:
-        _read_trajectory(traj_dir / f"{episode.seed}.json", episode, decode=False)
-
-    if len(staged_result.episodes) > 1:
-        with ThreadPoolExecutor(max_workers=min(8, len(staged_result.episodes))) as pool:
-            list(pool.map(verify_one, staged_result.episodes))
-    else:
+        staged_result, _ = _validate_run_metadata(staging)
         for episode in staged_result.episodes:
             verify_one(episode)
     os.replace(staging, run_dir)
     return run_dir
 
 
-def read_run(run_dir: Path) -> PersistedRun:
+def read_run(run_dir: Path, *, decode_trajectories: bool = True) -> PersistedRun:
     """Read a run directory back, refusing one that is incomplete or inconsistent."""
+    _refuse_symlink(run_dir)
     result, record = _validate_run_metadata(run_dir)
     traj_dir = run_dir / TRAJECTORIES_DIRNAME
+    _check_trajectories_dir(traj_dir, result)
 
     def read_one(episode: EpisodeResult) -> tuple[Action, ...]:
-        return _read_trajectory(traj_dir / f"{episode.seed}.json", episode)
+        return _read_trajectory(
+            traj_dir / f"{episode.seed}.json",
+            episode,
+            decode=decode_trajectories,
+            check_symlink=False,
+        )
 
     if len(result.episodes) > 1:
         with ThreadPoolExecutor(max_workers=min(8, len(result.episodes))) as pool:
@@ -185,6 +206,24 @@ def read_run(run_dir: Path) -> PersistedRun:
     else:
         trajectories = tuple(read_one(episode) for episode in result.episodes)
     return PersistedRun(result=result, record=record, trajectories=trajectories)
+
+
+def _check_trajectories_dir(traj_dir: Path, result: RunResult) -> None:
+    _refuse_symlink(traj_dir)
+    if not traj_dir.is_dir():
+        return  # individual _read_trajectory calls report the exact missing file
+    expected = {f"{episode.seed}.json" for episode in result.episodes}
+    unexpected: list[str] = []
+    with os.scandir(traj_dir) as entries:
+        for entry in entries:
+            if entry.is_symlink():
+                raise RunDirError(
+                    f"{Path(entry.path)}: symlinks are forbidden inside a run directory"
+                )
+            if entry.name not in expected:
+                unexpected.append(entry.name)
+    if unexpected:
+        raise RunDirError(f"{traj_dir}: unexpected trajectory file(s): {sorted(unexpected)}")
 
 
 def _validate_run_metadata(run_dir: Path) -> tuple[RunResult, RunRecord]:
@@ -231,6 +270,11 @@ def _floats(length: int) -> struct.Struct:
     return struct.Struct(f"<{length}d")
 
 
+@functools.cache
+def _framed_floats(length: int) -> struct.Struct:
+    return struct.Struct(f"<4x{length}d")
+
+
 def _encode(action: Action) -> str:
     """The action's float64s, little-endian, as hex: the bytes `action_hash` consumes."""
     return _floats(len(action)).pack(*action).hex()
@@ -268,7 +312,9 @@ def _record_document(record: RunRecord) -> dict[str, Any]:
     }
 
 
-def _read_object(path: Path) -> Mapping[str, Any]:
+def _read_object(path: Path, *, check_symlink: bool = True) -> Mapping[str, Any]:
+    if check_symlink:
+        _refuse_symlink(path)
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -294,24 +340,56 @@ def _read_result(path: Path) -> RunResult:
 def _read_record(path: Path) -> RunRecord:
     document = _read_object(path)
     version = document.get("run_schema_version")
-    if version != RUN_SCHEMA_VERSION:
+    if isinstance(version, bool) or version != RUN_SCHEMA_VERSION:
         raise RunDirError(
             f"{path}: unsupported run_schema_version {version!r}; expected {RUN_SCHEMA_VERSION}"
         )
     try:
         declared = document["seed_set"]
+        raw_seeds = declared["seeds"]
+        if not isinstance(raw_seeds, list) or any(
+            isinstance(seed, bool) or not isinstance(seed, int) for seed in raw_seeds
+        ):
+            raise TypeError(f"seed_set.seeds must be a list of integers, got {raw_seeds!r}")
+        if not isinstance(declared["name"], str) or not isinstance(declared["description"], str):
+            raise TypeError("seed_set name and description must be strings")
         seed_set = SeedSet(
             name=declared["name"],
-            seeds=tuple(declared["seeds"]),
+            seeds=tuple(raw_seeds),
             description=declared["description"],
         )
-        host = document["host"]
+        raw_durations = document["episode_durations"]
+        if not isinstance(raw_durations, list) or any(
+            isinstance(d, bool) or not isinstance(d, int | float) or not math.isfinite(d)
+            for d in raw_durations
+        ):
+            raise TypeError("episode_durations must be a list of finite numbers")
+        started_at = document["started_at"]
+        if not isinstance(started_at, str):
+            raise TypeError("started_at must be a string")
+        raw_argv = document["argv"]
+        if not isinstance(raw_argv, list) or not all(isinstance(a, str) for a in raw_argv):
+            raise TypeError("argv must be a list of strings")
+        host_raw = document["host"]
+        threading_env = host_raw.get("threading_env", {}) if isinstance(host_raw, Mapping) else None
+        if (
+            not isinstance(host_raw, Mapping)
+            or not all(
+                isinstance(host_raw[k], str)
+                for k in ("platform", "machine", "cpu_model", "python_version")
+            )
+            or not isinstance(host_raw["cpu_flags"], list)
+            or not all(isinstance(f, str) for f in host_raw["cpu_flags"])
+            or not isinstance(threading_env, Mapping)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in threading_env.items())
+        ):
+            raise TypeError("malformed host block")
         record = RunRecord(
             seed_set=seed_set,
-            started_at=document["started_at"],
-            episode_durations=tuple(document["episode_durations"]),
-            host=Host(**{**host, "cpu_flags": tuple(host["cpu_flags"])}),
-            argv=tuple(document["argv"]),
+            started_at=started_at,
+            episode_durations=tuple(float(d) for d in raw_durations),
+            host=Host(**{**host_raw, "cpu_flags": tuple(host_raw["cpu_flags"])}),
+            argv=tuple(raw_argv),
         )
         digest = declared["digest"]
     except (KeyError, TypeError) as exc:
@@ -325,12 +403,12 @@ def _read_record(path: Path) -> RunRecord:
 
 
 def _read_trajectory(
-    path: Path, episode: EpisodeResult, *, decode: bool = True
+    path: Path, episode: EpisodeResult, *, decode: bool = True, check_symlink: bool = True
 ) -> tuple[Action, ...]:
-    document = _read_object(path)
+    document = _read_object(path, check_symlink=check_symlink)
     # The stored bytes are the ones `action_hash` packs, so they are hashed as read
     # (each after its length prefix) rather than unpacked and packed again.
-    digest = hashlib.sha256()
+    recomputed: str | None = None
     try:
         raw_actions = document["actions"]
         actions: tuple[Action, ...] | None = None
@@ -342,19 +420,16 @@ def _read_trajectory(
             and hex_len % 16 == 0
             and all(isinstance(text, str) and len(text) == hex_len for text in raw_actions)
         ):
-            all_raw = bytes.fromhex("".join(raw_actions))
             byte_len = hex_len // 2
-            if len(all_raw) == len(raw_actions) * byte_len:
-                dim = byte_len // 8
-                prefix = _LENGTH.pack(dim)
-                view = memoryview(all_raw)
-                update = digest.update
-                for off in range(0, len(all_raw), byte_len):
-                    update(prefix)
-                    update(view[off : off + byte_len])
-                actions = tuple(_floats(dim).iter_unpack(all_raw)) if decode else ()
+            dim = byte_len // 8
+            prefix_hex = _LENGTH.pack(dim).hex()
+            framed = bytes.fromhex(prefix_hex + prefix_hex.join(raw_actions))
+            if len(framed) == len(raw_actions) * (4 + byte_len):
+                recomputed = hashlib.sha256(framed).hexdigest()
+                actions = tuple(_framed_floats(dim).iter_unpack(framed)) if decode else ()
                 action_count = len(raw_actions)
         if actions is None:
+            digest = hashlib.sha256()
             decoded: list[Action] = []
             for text in raw_actions:
                 raw = bytes.fromhex(text)
@@ -364,15 +439,16 @@ def _read_trajectory(
                 decoded.append(action)
             actions = tuple(decoded)
             action_count = len(actions)
+            recomputed = digest.hexdigest()
     except (KeyError, TypeError, ValueError) as exc:
         raise RunDirError(f"{path}: malformed trajectory: {exc!r}") from exc
-    if document.get("seed") != episode.seed or action_count != episode.steps:
+    doc_seed = document.get("seed")
+    if isinstance(doc_seed, bool) or doc_seed != episode.seed or action_count != episode.steps:
         raise RunDirError(
             f"{path}: expected {episode.steps} actions of seed {episode.seed}, "
-            f"got {action_count} of seed {document.get('seed')!r}"
+            f"got {action_count} of seed {doc_seed!r}"
         )
 
-    recomputed = digest.hexdigest()
     if recomputed != episode.action_hash:
         raise RunDirError(
             f"{path}: the actions hash to {recomputed}, "

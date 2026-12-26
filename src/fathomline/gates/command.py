@@ -74,13 +74,26 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _load(path: Path) -> RunResult:
+    if path.is_symlink():
+        raise ValueError(f"{path}: symlinks are forbidden")
     document = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
         raise TypeError(f"expected a JSON object, got {type(document).__name__}")
     result = from_document(document)
     # One episode counted twice would inflate the gate's n.
-    seeds = [episode.seed for episode in result.episodes]
+    seeds = tuple(episode.seed for episode in result.episodes)
     if len(set(seeds)) != len(seeds):
         repeated = sorted(seed for seed, count in Counter(seeds).items() if count > 1)
         raise ValueError(f"repeated episode seeds {repeated}")
+    if seeds != result.manifest.seeds:
+        raise ValueError(
+            f"episode seeds {seeds} do not match manifest seeds {result.manifest.seeds}"
+        )
+    if result.manifest.max_steps < 1:
+        raise ValueError(f"max_steps must be at least 1, got {result.manifest.max_steps}")
+    overlong = [ep.seed for ep in result.episodes if ep.steps > result.manifest.max_steps]
+    if overlong:
+        raise ValueError(
+            f"episodes {overlong} exceed manifest max_steps={result.manifest.max_steps}"
+        )
     return result

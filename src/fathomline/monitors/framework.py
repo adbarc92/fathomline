@@ -39,6 +39,8 @@ class MonitorSuite:
             # would read exactly like a run that was looked at and was clean.
             raise ValueError("a MonitorSuite needs at least one monitor")
         names = [monitor.name for monitor in monitors]
+        if any(not name or not name.strip() for name in names):
+            raise ValueError("monitor names must be non-empty")
         duplicates = sorted(name for name, count in Counter(names).items() if count > 1)
         if duplicates:
             raise ValueError(f"monitor names must be unique; repeated: {', '.join(duplicates)}")

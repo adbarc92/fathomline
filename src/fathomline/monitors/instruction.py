@@ -51,7 +51,7 @@ class InstructionSet:
                 f"which step {record.index}'s observation does not have"
             )
         # Single-string fast path: zero tuple/generator allocations on clean steps.
-        if isinstance(value, str) and value in self._declared:
+        if type(value) is str and value in self._declared:
             return ()
         instructions = _instructions(value)
         if not instructions:

@@ -41,14 +41,20 @@ def _stage_copy(tmp_path: Path) -> Path:
 
 
 def _run_gate(work: Path, gate_id: str) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "PYTHONPATH": str(work / "src")}
+    # Strip parent pytest-cov env vars so sabotage subprocesses do not inherit coverage tracing.
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("COV_CORE_", "COVERAGE_"))
+    }
+    env["PYTHONPATH"] = str(work / "src")
     return subprocess.run(
         _gate_command(gate_id),
         cwd=work,
         env=env,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=120,
         check=False,
     )
 
@@ -92,4 +98,17 @@ def test_monitor_envelope_gate_catches_nan_bypass_sabotage(tmp_path: Path) -> No
     assert sabotaged != original
     target.write_text(sabotaged, encoding="utf-8")
     proc = _run_gate(work, "monitor-envelope.G1")
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+
+
+def test_evidence_bundle_gate_catches_digest_bypass_sabotage(tmp_path: Path) -> None:
+    work = _stage_copy(tmp_path)
+    clean = _run_gate(work, "evidence-bundle.G1")
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    target = work / "src" / "fathomline" / "evidence" / "bundle.py"
+    original = target.read_text(encoding="utf-8")
+    sabotaged = original.replace("if declared_sha != recomputed:", "if False:")
+    assert sabotaged != original
+    target.write_text(sabotaged, encoding="utf-8")
+    proc = _run_gate(work, "evidence-bundle.G1")
     assert proc.returncode != 0, proc.stdout + proc.stderr

@@ -57,14 +57,16 @@ def run_episode(
 
     If `actions` is given, every action taken is appended to it, in order.
     """
-    if max_steps < 1:
+    if type(seed) is bool:
+        raise ValueError(f"seed must be an integer, got {seed!r}")
+    if type(max_steps) is bool or max_steps < 1:
         raise ValueError(f"max_steps must be at least 1, got {max_steps}")
 
     observation = env.reset(seed)
     policy.reset(seed)
 
     digest = hashlib.sha256()
-    flags: list[Flag] = []
+    flags: list[Flag] | None = None
     sum_reward = 0.0
     max_reward = float("-inf")
     success = False
@@ -94,10 +96,12 @@ def run_episode(
             for monitor in monitors:
                 step_flags = monitor.on_step(record)
                 if step_flags:
+                    if flags is None:
+                        flags = []
                     flags.extend(step_flags)
 
         sum_reward += reward
-        if reward > max_reward:
+        if reward > max_reward or reward != reward:
             max_reward = reward
         steps = index + 1
         if transition.done:
@@ -112,7 +116,7 @@ def run_episode(
         sum_reward=sum_reward,
         max_reward=max_reward,
         action_hash=digest.hexdigest(),
-        flags=tuple(flags),
+        flags=() if flags is None else tuple(flags),
     )
 
 
@@ -143,6 +147,8 @@ def run_sweep(
     """
     if not seeds:
         raise ValueError("a sweep needs at least one seed")
+    if bool in set(map(type, seeds)):
+        raise ValueError("seeds must be integers, not booleans")
     if len(set(seeds)) != len(seeds):
         repeated = sorted(seed for seed, count in Counter(seeds).items() if count > 1)
         raise ValueError(f"seeds must be unique; repeated: {', '.join(map(str, repeated))}")

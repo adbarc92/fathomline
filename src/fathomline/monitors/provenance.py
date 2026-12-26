@@ -45,13 +45,16 @@ class Provenance:
             return ()
         problems: list[str] = []
         for component in sorted(self._declared.keys() | loaded.keys()):
-            declared, actual = self._declared.get(component), loaded.get(component)
-            if actual is None:
+            declared = self._declared.get(component)
+            if component not in loaded:
                 problems.append(f"{component} missing from the loaded pipeline")
-            elif declared is None:
-                problems.append(f"{component} not declared (loaded {actual[:12]})")
-            elif actual != declared:
-                problems.append(f"{component} loaded {actual[:12]}, declared {declared[:12]}")
+            else:
+                actual = loaded[component]
+                shown = actual[:12] if isinstance(actual, str) else repr(actual)
+                if declared is None:
+                    problems.append(f"{component} not declared (loaded {shown})")
+                elif actual != declared:
+                    problems.append(f"{component} loaded {shown}, declared {declared[:12]}")
         # Not equal, so at least one component is missing, undeclared or different.
         return [
             Flag(

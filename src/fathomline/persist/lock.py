@@ -63,7 +63,7 @@ def load_lock(path: Path) -> dict[str, SeedSet]:
         raise LockError(f"{path}: not valid TOML: {exc}") from exc
 
     version = document.get("version")
-    if version != LOCK_VERSION:
+    if isinstance(version, bool) or version != LOCK_VERSION:
         raise LockError(f"{path}: unsupported version {version!r}; expected {LOCK_VERSION}")
     sets = document.get("seed_sets")
     if not isinstance(sets, dict) or not sets:

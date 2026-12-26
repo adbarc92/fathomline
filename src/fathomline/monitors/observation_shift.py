@@ -40,7 +40,11 @@ class FrameBand:
         if not bands:
             raise ValueError("a FrameBand needs at least one band")
         for stat, (low, high) in bands.items():
-            if not (math.isfinite(low) and math.isfinite(high) and low < high):
+            if (
+                isinstance(low, bool)
+                or isinstance(high, bool)
+                or not (math.isfinite(low) and math.isfinite(high) and low < high)
+            ):
                 raise ValueError(
                     f"band for {stat} must be finite with low < high, got {(low, high)}"
                 )
@@ -58,17 +62,24 @@ class FrameBand:
         outside: list[str] | None = None
         for stat, (low, high) in self._items:
             raw = stats.get(stat, _MISSING)
-            if raw is _MISSING:
+            raw_type = type(raw)
+            if (
+                raw_type is float
+                or raw_type is int
+                or (isinstance(raw, int | float) and not isinstance(raw, bool))
+            ):
+                if not low <= raw <= high:  # type: ignore[operator]
+                    if outside is None:
+                        outside = []
+                    # Exact values: rounded, a value just outside would read as on the edge.
+                    outside.append(f"{stat} = {raw!r} not in [{low!r}, {high!r}]")
+            elif raw is _MISSING:
                 raise ValueError(
                     f"monitor {self._name!r} holds {stat} to a band, but the extractor "
                     f"returned no {stat} for step {record.index}"
                 )
-            value = raw
-            if not low <= value <= high:  # type: ignore[operator]
-                if outside is None:
-                    outside = []
-                # Exact values: rounded, a value just outside would read as on the edge.
-                outside.append(f"{stat} = {value!r} not in [{low!r}, {high!r}]")
+            else:
+                raise TypeError(f"monitor {self._name!r} requires numeric {stat}, got {raw!r}")
         if outside is None:
             return ()
         return [
